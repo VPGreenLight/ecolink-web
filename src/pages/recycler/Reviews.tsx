@@ -173,8 +173,8 @@ export default function RecyclerReviews() {
       )}
 
       {reviewsSummary ? (
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-          <div className="rounded-3xl border border-line/80 bg-surface-2/50 p-1.5 lg:col-span-4">
+        <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
+          <div className="rounded-3xl border border-line/80 bg-surface-2/50 p-1.5 lg:col-span-5 xl:col-span-4">
             <section className="flex flex-col gap-4 rounded-2xl border border-line-soft bg-white p-5 shadow-[0_12px_32px_-12px_rgba(15,31,21,0.08)]">
               <h2 className="text-base font-bold text-ink">Tiến độ đạt chuẩn Pro</h2>
               <div className="flex flex-col gap-3 rounded-xl border border-line-soft bg-surface-2/60 p-4">
@@ -217,7 +217,7 @@ export default function RecyclerReviews() {
             </section>
           </div>
 
-          <div className="rounded-3xl border border-line/80 bg-surface-2/50 p-1.5 lg:col-span-8">
+          <div className="rounded-3xl border border-line/80 bg-surface-2/50 p-1.5 lg:col-span-7 xl:col-span-8">
             <section className="flex flex-col gap-4 rounded-2xl border border-line-soft bg-white p-5 shadow-[0_12px_32px_-12px_rgba(15,31,21,0.08)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft pb-3.5">
                 <h2 className="text-base font-bold text-ink">Danh sách đánh giá</h2>

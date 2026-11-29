@@ -35,6 +35,7 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/user/payout", "Quy chuẩn thanh toán tiền phế liệu trực tiếp"],
     ["/user/transactions", "Lịch sử biên nhận bàn giao"],
     ["/user/gamification", "Cây ảo của bạn"],
+    ["/account/notifications", "Thông báo"],
     ["/chat", "Tạo yêu cầu"],
   ],
   recycler: [
@@ -45,6 +46,7 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/recycler/facility", "Hồ sơ kho bãi"],
     ["/recycler/reviews", "Đánh giá từ người dùng"],
     ["/recycler/packages", "Gói dịch vụ"],
+    ["/recycler/notifications", "Thông báo"],
   ],
   staff: [
     ["/staff", "Việc đang chờ bạn xử lý"],
@@ -58,6 +60,7 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/staff/gifts", "Quà tặng và voucher"],
     ["/staff/account", "Việc đang chờ"],
     ["/staff/account/password", "Đổi mật khẩu"],
+    ["/staff/notifications", "Thông báo"],
   ],
   admin: [
     ["/admin", "Dashboard và thống kê"],
@@ -73,6 +76,7 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/admin/reconciliation", "Đối soát và dòng tiền"],
     ["/admin/account", "Việc đang chờ"],
     ["/admin/account/password", "Đổi mật khẩu"],
+    ["/admin/notifications", "Thông báo"],
   ],
 }
 

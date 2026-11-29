@@ -31,6 +31,7 @@ const loaders = {
   NotFound: () => import("@/pages/NotFound"),
 
   Profile: () => import("@/pages/account/Profile"),
+  Notifications: () => import("@/pages/account/Notifications"),
   Password: () => import("@/pages/account/Password"),
 
   Receipt: () => import("@/pages/user/Receipt"),

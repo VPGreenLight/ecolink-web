@@ -401,23 +401,23 @@ export default function RecyclerFacility() {
         </div>
       )}
 
-      <section className="card flex flex-col gap-4 p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
+      <section className="card flex flex-col gap-4 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 border-b border-line-soft pb-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold text-ink">Vị trí kho bãi trên bản đồ</h2>
-            <p className="mt-0.5 text-sm text-body">{profile.businessAddress}</p>
+            <p className="mt-0.5 text-sm text-body break-words">{profile.businessAddress}</p>
             <p className="mt-0.5 text-sm leading-6 tabular-nums text-muted">
               Toạ độ hiện tại: {profile.latitude.toFixed(5)}, {profile.longitude.toFixed(5)} · Giờ mở cửa: {profile.operatingHours}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap xl:shrink-0">
             <button
               type="button"
               onClick={() => {
                 setEditingProfile((v) => !v)
                 setProfileErr("")
               }}
-              className="btn-outline min-h-10 px-4 text-sm font-semibold"
+              className="btn-outline min-h-10 w-full px-4 text-sm font-semibold sm:w-auto"
             >
               {editingProfile ? "Đóng mô tả cơ sở" : "Sửa mô tả & liên hệ"}
             </button>
@@ -427,7 +427,7 @@ export default function RecyclerFacility() {
                 setEditingSchedule((v) => !v)
                 setScheduleErr("")
               }}
-              className="btn-outline min-h-10 px-4 text-sm font-semibold"
+              className="btn-outline min-h-10 w-full px-4 text-sm font-semibold sm:w-auto"
             >
               {editingSchedule ? "Đóng lịch tuần" : "Lịch hoạt động tuần (R-02)"}
             </button>
@@ -437,7 +437,7 @@ export default function RecyclerFacility() {
                 setEditingLocation((v) => !v)
                 setPinErr("")
               }}
-              className="btn-outline min-h-10 px-4 text-sm font-semibold"
+              className="btn-outline min-h-10 w-full px-4 text-sm font-semibold sm:w-auto"
             >
               {editingLocation ? "Đóng chỉnh vị trí" : "Cập nhật ghim kho bãi"}
             </button>

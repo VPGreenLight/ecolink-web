@@ -169,7 +169,7 @@ export default function Password() {
   }
 
   return (
-    <div className="page flex flex-col gap-8">
+    <div className="page flex flex-col gap-8 py-6 lg:py-8">
       <header className="border-b border-line-soft pb-5">
         <p className="text-sm font-medium text-brand-deep">Bảo mật tài khoản</p>
         <h1 className="display mt-1 text-[26px] leading-8 tracking-tight text-ink sm:text-[28px] sm:leading-9">

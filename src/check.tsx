@@ -32,6 +32,7 @@ import ResetPassword from "@/pages/ResetPassword"
 import Terms from "@/pages/Terms"
 import EcoFactsPage from "@/pages/EcoFactsPage"
 import Profile from "@/pages/account/Profile"
+import Notifications from "@/pages/account/Notifications"
 import Password from "@/pages/account/Password"
 
 import Receipt from "@/pages/user/Receipt"
@@ -101,6 +102,7 @@ const CASES = [
 
   // ---- SU-01..SU-03 ----
   ["Profile", Profile, "Hồ sơ cá nhân"],
+  ["Notifications", Notifications, "Thông báo"],
   ["Password", Password, "Đổi mật khẩu"],
 
   // ---- phân hệ USER ----

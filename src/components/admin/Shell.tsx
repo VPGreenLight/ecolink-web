@@ -7,10 +7,13 @@ import { isSsrSmokeTest } from "@/lib/hydration"
 import {
   createNotificationHubConnection,
   fetchMyNotifications,
+  getNotificationsPagePath,
   markAllNotificationsRead,
   markNotificationRead,
   NOTIFICATIONS_UPDATED_EVENT,
+  resolveNotificationTarget,
   type NotificationDto,
+  type NotificationUpdatedDetail,
 } from "@/lib/notificationsApi"
 import { hasLiveBackendAuth, ROLE_LABEL, signOut, useSession } from "@/lib/session"
 import { openAuthPopup } from "@/lib/popupAuth"
@@ -122,13 +125,13 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
   return (
     <div className="min-h-dvh bg-page">
       <header className="sticky top-0 z-40 h-14 border-b border-line-soft bg-white/90 backdrop-blur-xl">
-        <div className="flex h-full items-center gap-2.5 px-3 sm:gap-3 sm:px-4 lg:px-6">
+        <div className="flex h-full items-center gap-2 px-2.5 sm:gap-3 sm:px-4 lg:px-6">
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
             aria-controls="admin-nav"
-            className="grid size-10 shrink-0 place-items-center rounded-lg text-ink transition-colors hover:bg-surface-2 lg:hidden"
+            className="grid size-9 shrink-0 place-items-center rounded-lg text-ink transition-colors hover:bg-surface-2 sm:size-10 lg:hidden"
           >
             <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
               <path d="M4 7h16M4 12h16M4 17h16" />
@@ -137,24 +140,26 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
           </button>
 
           {role === "recycler" ? (
-            <Link to="/" aria-label="EcoLink - Trang chủ" className="shrink-0">
+            <Link to="/" aria-label="EcoLink - Trang chủ" className="min-w-0 shrink-0">
               <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto sm:h-7" />
             </Link>
           ) : (
             <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto shrink-0 sm:h-7" />
           )}
-          <span className="shrink-0 rounded-md bg-brand/10 px-2 py-1 text-[10px] font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]">
-            {ROLE_LABEL[role]}
-          </span>
+          {role !== "recycler" && (
+            <span className="shrink-0 rounded-md bg-brand/10 px-2 py-1 text-[10px] font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]">
+              {ROLE_LABEL[role]}
+            </span>
+          )}
 
-          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {role === "recycler" && (
               <>
                 <Link
                   to="/"
                   title="Home"
                   aria-label="Home"
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-xs font-semibold text-body transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:px-3"
+                  className="inline-flex size-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white text-xs font-semibold text-body transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:h-10 sm:w-auto sm:px-3"
                 >
                   <Home className="size-4 shrink-0 text-brand" aria-hidden="true" />
                   <span className="hidden sm:inline">Home</span>
@@ -163,7 +168,7 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
                   to="/chat"
                   title="Chat thương lượng"
                   aria-label="Chat thương lượng"
-                  className="grid size-10 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink"
+                  className="grid size-9 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:size-10"
                 >
                   <MessageSquare className="size-4" aria-hidden="true" />
                 </Link>
@@ -201,9 +206,11 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-line-soft px-4 lg:hidden">
             <div className="flex items-center gap-2">
               <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto" />
-              <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase">
-                {ROLE_LABEL[role]}
-              </span>
+              {role !== "recycler" && (
+                <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase">
+                  {ROLE_LABEL[role]}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -353,7 +360,7 @@ function AccountMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-white py-1 pr-2 pl-1 transition-colors hover:border-sage-line hover:bg-surface-2"
+        className="flex min-h-9 items-center gap-1 rounded-full border border-line bg-white py-0.5 pr-1.5 pl-0.5 transition-colors hover:border-sage-line hover:bg-surface-2 sm:min-h-10 sm:gap-1.5 sm:py-1 sm:pr-2 sm:pl-1"
       >
         <UserAvatar name={name} avatarUrl={avatarUrl} size="sm" />
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="size-3.5 text-muted">
@@ -467,7 +474,19 @@ function NotificationBellPopover({ role }: { role: "recycler" | "staff" | "admin
     syncNotifications()
 
     const onUpdated = (e: Event) => {
-      const detail = (e as CustomEvent<{ unreadCount?: number; delta?: number }>).detail
+      const detail = (e as CustomEvent<NotificationUpdatedDetail>).detail
+      if (detail?.readId) {
+        setItems((prev) => {
+          const next = prev.map((it) => (it.id === detail.readId ? { ...it, isRead: true } : it))
+          setUnreadCount(
+            typeof detail.unreadCount === "number"
+              ? Math.max(0, detail.unreadCount)
+              : next.filter((it) => !it.isRead).length,
+          )
+          return next
+        })
+        return
+      }
       if (typeof detail?.unreadCount === "number") {
         setUnreadCount(Math.max(0, detail.unreadCount))
         if (detail.unreadCount === 0) {
@@ -510,9 +529,10 @@ function NotificationBellPopover({ role }: { role: "recycler" | "staff" | "admin
 
   const handleMarkOne = async (n: NotificationDto) => {
     if (n.isRead || !live) return
+    setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)))
+    setUnreadCount((c) => Math.max(0, c - 1))
     try {
       await markNotificationRead(n.id)
-      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)))
     } catch {
       // ignore inline click errors
     }
@@ -539,7 +559,7 @@ function NotificationBellPopover({ role }: { role: "recycler" | "staff" | "admin
         onClick={() => setOpen((v) => !v)}
         aria-label={unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : "Thông báo"}
         aria-expanded={open}
-        className="relative grid size-10 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink"
+        className="relative grid size-9 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:size-10"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4">
           <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
@@ -594,37 +614,48 @@ function NotificationBellPopover({ role }: { role: "recycler" | "staff" | "admin
                 Chưa có thông báo nào.
               </p>
             ) : (
-              items.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => void handleMarkOne(n)}
-                  className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${
-                    n.isRead ? "bg-white" : "bg-brand/5"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-sm font-bold text-ink">{n.title}</span>
-                    {!n.isRead && (
-                      <span className="mt-1 size-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-                    )}
-                  </div>
-                  <p className="text-sm leading-6 text-body">{n.message}</p>
-                  <span className="text-xs text-muted tabular-nums">
-                    {new Date(n.createdAt).toLocaleString("vi-VN")}
-                  </span>
-                </button>
-              ))
+              items.map((n) => {
+                const target = resolveNotificationTarget(n, role)
+                return (
+                  <Link
+                    key={n.id}
+                    to={target.to}
+                    onClick={() => {
+                      void handleMarkOne(n)
+                      setOpen(false)
+                    }}
+                    className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${
+                      n.isRead ? "bg-white" : "bg-brand/5"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">{n.title}</span>
+                      {!n.isRead && (
+                        <span className="mt-1 size-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="text-sm leading-6 text-body">{n.message}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted tabular-nums">
+                        {new Date(n.createdAt).toLocaleString("vi-VN")}
+                      </span>
+                      <span className="text-xs font-semibold text-brand-deep">
+                        {target.label} →
+                      </span>
+                    </div>
+                  </Link>
+                )
+              })
             )}
           </div>
 
           <div className="border-t border-line-soft bg-surface-2/40 px-4 py-2.5 text-right">
             <Link
-              to={role === "recycler" ? "/account/profile" : `/${role}/account`}
+              to={getNotificationsPagePath(role)}
               onClick={() => setOpen(false)}
               className="inline-flex min-h-10 items-center text-sm font-semibold text-brand-deep hover:underline"
             >
-              Mở trang Hồ sơ &amp; Thông báo →
+              Xem tất cả thông báo →
             </Link>
           </div>
         </div>

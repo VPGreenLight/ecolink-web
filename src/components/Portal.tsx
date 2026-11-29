@@ -253,7 +253,7 @@ export function PageHead({
   action?: React.ReactNode
 }) {
   return (
-    <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-start sm:justify-between">
+    <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0 flex-1">
         {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1 className="display mt-1.5 text-[24px] leading-8 md:text-[28px] md:leading-9">
@@ -261,7 +261,7 @@ export function PageHead({
         </h1>
         {body && <p className="mt-2 max-w-[68ch] text-[15px] leading-6 text-body">{body}</p>}
       </div>
-      {action}
+      {action && <div className="shrink-0 self-start sm:self-auto">{action}</div>}
     </header>
   )
 }

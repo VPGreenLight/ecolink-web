@@ -1449,14 +1449,16 @@ export default function Chat() {
               mobileView === "list" ? "flex" : "hidden md:flex"
             } w-full shrink-0 flex-col border-line bg-surface md:border-r ${
               isRecycler
-                ? "md:w-[270px] lg:w-[290px] xl:w-[320px]"
-                : "md:w-[276px] lg:w-[296px] xl:w-[324px]"
+                ? "md:w-[282px] lg:w-[298px] xl:w-[320px]"
+                : "md:w-[282px] lg:w-[298px] xl:w-[324px]"
             }`}
           >
             {/* Header Sidebar */}
-            <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="truncate text-lg font-bold tracking-tight text-ink">Thương lượng</h1>
+            <div className="flex items-center justify-between gap-2 border-b border-line-soft px-3.5 py-3 sm:px-4">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h1 className="truncate text-base font-bold tracking-tight text-ink sm:text-[17px]">
+                  Thương lượng
+                </h1>
                 {totalUnreadAll > 0 && (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-xs font-bold text-white tabular-nums">
                     {totalUnreadAll}
@@ -1483,7 +1485,7 @@ export default function Chat() {
               {isRecycler ? (
                 <Link
                   to="/recycler/requests"
-                  className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-brand/25 bg-brand/8 px-3 text-[13px] font-semibold text-brand-deep transition-colors hover:bg-brand/15 sm:min-h-9"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full border border-brand/25 bg-brand/8 px-2.5 text-xs font-semibold text-brand-deep transition-colors hover:bg-brand/15 sm:text-[13px]"
                   title="Đi tới danh sách yêu cầu thu gom"
                 >
                   <ClipboardList className="size-3.5 shrink-0" />
@@ -1493,7 +1495,7 @@ export default function Chat() {
                 <button
                   type="button"
                   onClick={() => setHandoverModalOpen(true)}
-                  className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[13px] font-semibold text-white shadow-2xs transition-colors hover:bg-brand-deep sm:min-h-9"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-brand px-3 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-brand-deep sm:text-[13px]"
                   title="Tạo yêu cầu bàn giao mới"
                 >
                   <Plus className="size-3.5 shrink-0" />
@@ -1530,12 +1532,12 @@ export default function Chat() {
                 )}
               </div>
 
-              <div className="flex items-center gap-1 rounded-xl border border-line-soft bg-surface-2/80 p-1 text-xs sm:text-[13px] overflow-x-auto no-scrollbar">
+              <div className="flex items-center justify-between gap-0.5 rounded-xl border border-line-soft bg-surface-2/80 p-1 text-[11px] sm:text-xs">
                 {(
                   [
                     { id: "all", label: "Tất cả" },
                     { id: "unread", label: "Chưa đọc" },
-                    { id: "active", label: "Đang xử lý" },
+                    { id: "active", label: "Đang mở" },
                     { id: "closed", label: "Đã đóng" },
                   ] as const
                 ).map((tab) => {
@@ -1545,7 +1547,7 @@ export default function Chat() {
                       key={tab.id}
                       type="button"
                       onClick={() => setListFilter(tab.id)}
-                      className={`min-h-9 shrink-0 flex-1 rounded-lg px-2.5 py-1 font-semibold whitespace-nowrap transition-all ${
+                      className={`min-h-9 rounded-lg px-1.5 py-1 font-semibold whitespace-nowrap transition-all ${
                         active
                           ? "bg-white text-brand-deep shadow-2xs ring-1 ring-black/5"
                           : "text-body hover:text-ink"

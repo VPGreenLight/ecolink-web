@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
-import { PageHead, Status, Table, TableSkeleton, Td } from "@/components/Portal"
+import { PageHead, Table, TableSkeleton, Td } from "@/components/Portal"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { ApiError } from "@/lib/api"
@@ -349,9 +349,9 @@ export default function Catalog() {
               <TableSkeleton rows={5} />
             ) : (
             <>
-            <ul className="flex flex-col gap-3 md:hidden">
+            <ul className="grid gap-3 md:grid-cols-2 xl:hidden">
               {pagedRows.length === 0 ? (
-                <li className="card px-4 py-6 text-center text-sm text-muted">
+                <li className="card col-span-full px-4 py-6 text-center text-sm text-muted">
                   Không có danh mục phế liệu nào khớp bộ lọc hiện tại.
                 </li>
               ) : (
@@ -428,7 +428,7 @@ export default function Catalog() {
                 ))
               )}
             </ul>
-            <div className="hidden md:block">
+            <div className="hidden xl:block">
             <Table head={["Danh mục phế liệu", "Thu mua", "Đơn giá (đ/kg)", "Tối thiểu (kg)", "Điều kiện thu mua"]}>
               {pagedRows.length === 0 ? (
                 <tr>
@@ -453,14 +453,14 @@ export default function Catalog() {
                           checked={r.on}
                           onChange={(e) => set(r.wasteCategoryId, { on: e.target.checked })}
                         />
-                        <span className="inline-block min-w-[82px] text-sm font-medium text-body">
+                        <span className="inline-block min-w-[76px] text-sm font-medium text-body">
                           {r.on ? "Đang mua" : "Tạm ngưng"}
                         </span>
                       </label>
                     </Td>
                     <Td>
                       <input
-                        className="input min-h-11 w-32 text-base sm:text-[15px] tabular-nums"
+                        className="input min-h-11 w-28 text-base sm:text-[15px] tabular-nums"
                         type="number"
                         min={100}
                         step={100}
@@ -474,7 +474,7 @@ export default function Catalog() {
                     </Td>
                     <Td>
                       <input
-                        className="input min-h-11 w-28 text-base sm:text-[15px] tabular-nums"
+                        className="input min-h-11 w-24 text-base sm:text-[15px] tabular-nums"
                         type="number"
                         min={0.1}
                         step={0.5}
@@ -486,9 +486,9 @@ export default function Catalog() {
                         aria-label={`Khối lượng tối thiểu ${r.name}`}
                       />
                     </Td>
-                    <Td>
+                    <Td className="min-w-[200px]">
                       <input
-                        className="input min-h-11 min-w-[220px] text-base sm:text-[15px]"
+                        className="input min-h-11 w-full text-base sm:text-[15px]"
                         type="text"
                         maxLength={200}
                         disabled={!r.on}
@@ -526,10 +526,10 @@ export default function Catalog() {
         người dân đặt lịch bàn giao.
       </p>
 
-      <Status tone="wait">
+      <p className="rounded-xl border border-brand/25 bg-brand/6 px-4 py-3 text-sm leading-6 font-medium text-brand-deep">
         Đổi bảng giá chỉ áp dụng cho yêu cầu tạo mới sau thời điểm lưu, không thay đổi
         đơn giá các đơn bàn giao đã chốt.
-      </Status>
+      </p>
     </form>
   )
 }

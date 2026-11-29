@@ -14,7 +14,7 @@ const {
   Home, Blog, BlogDetail, Rewards, LeaderboardPage, Scanner, MapPage,
   Feedback, Guidance, Waste, Chat, JoinRecycler, ResetPassword, Terms, EcoFactsPage,
   Login, Register, Logout, NotFound,
-  Profile, Password,
+  Profile, Notifications, Password,
   Receipt, Payout, Transactions, Gamification,
   RecyclerHome, RecyclerFacility, RecyclerReviews, RecyclerPackages, Requests, Catalog, RecyclerReceipt,
   StaffHome, AiReview, Dataset, Applications, Complaints, Accounts, BlogEditor,
@@ -109,7 +109,7 @@ export function AppRoutes() {
             }
           >
             <Route path="profile" element={<Profile />} />
-            <Route path="notifications" element={<Navigate to="/account/profile" replace />} />
+            <Route path="notifications" element={<Notifications />} />
             <Route path="password" element={<Password />} />
           </Route>
 
@@ -157,6 +157,7 @@ export function AppRoutes() {
             <Route path="facility" element={<RecyclerFacility />} />
             <Route path="reviews" element={<RecyclerReviews />} />
             <Route path="packages" element={<RecyclerPackages />} />
+            <Route path="notifications" element={<Notifications />} />
           </Route>
 
           {/* ---- phân hệ STAFF ----
@@ -182,6 +183,7 @@ export function AppRoutes() {
             <Route path="gifts" element={<Gifts />} />
             <Route path="account" element={<AccountProfile />} />
             <Route path="account/password" element={<AccountPassword />} />
+            <Route path="notifications" element={<Notifications />} />
           </Route>
 
           {/* ---- phân hệ ADMIN ----
@@ -208,6 +210,7 @@ export function AppRoutes() {
             <Route path="reconciliation" element={<Reconciliation />} />
             <Route path="account" element={<AccountProfile />} />
             <Route path="account/password" element={<AccountPassword />} />
+            <Route path="notifications" element={<Notifications />} />
           </Route>
       </Routes>
     </Suspense>

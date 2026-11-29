@@ -187,7 +187,7 @@ export default function Profile() {
   const phoneInvalid = !!err && !/^(?:\+84|0)\d{9,10}$/.test(phone.replace(/[\s.\-()]/g, ""))
 
   return (
-    <div className="page flex flex-col gap-8">
+    <div className="page flex flex-col gap-8 py-6 lg:py-8">
       <header className="border-b border-line-soft pb-5">
         <p className="text-sm font-medium text-brand-deep">{roleText}</p>
         <h1 className="display mt-1 text-[26px] leading-8 tracking-tight text-ink sm:text-[28px] sm:leading-9">

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import { Check, Crown, Lock, QrCode, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Star } from "lucide-react"
 import { PageHead, Status } from "@/components/Portal"
 import VietQrCheckoutModal from "@/components/VietQrCheckoutModal"
-import { initApiState, isSsrSmokeTest } from "@/lib/hydration"
+import { initApiLoading, initApiState, isSsrSmokeTest } from "@/lib/hydration"
 import { fmtVnd } from "@/data/ops"
 import { fetchRecyclerStatus } from "@/lib/recyclerWorkflowApi"
 import {
@@ -40,6 +40,7 @@ export default function RecyclerPackages() {
   const [packages, setPackages] = useState<ServicePackageCatalogDto[]>(() =>
     initApiState([], CANONICAL_FALLBACK_PACKAGES),
   )
+  const [loadingPackages, setLoadingPackages] = useState<boolean>(() => initApiLoading(true))
   const [activeSubs, setActiveSubs] = useState<ActiveSubscriptionDto[]>([])
   const [recentOrders, setRecentOrders] = useState<PayInOrderDto[]>([])
   const [buyingCode, setBuyingCode] = useState<string | null>(null)
@@ -48,10 +49,13 @@ export default function RecyclerPackages() {
   const [pkgErr, setPkgErr] = useState("")
 
   const refreshRecyclerPackages = useCallback(async () => {
+    setLoadingPackages(true)
     try {
       const pkgRes = await getAvailableServicePackages("Recycler")
       if (pkgRes.success && Array.isArray(pkgRes.data) && pkgRes.data.length > 0) {
         setPackages(pkgRes.data)
+      } else if (!liveAuth) {
+        setPackages(CANONICAL_FALLBACK_PACKAGES)
       }
       if (getAccessToken() || liveAuth) {
         const [subRes, ordRes] = await Promise.allSettled([
@@ -65,8 +69,18 @@ export default function RecyclerPackages() {
           setRecentOrders(ordRes.value.data.items ?? [])
         }
       }
-    } catch {
-      // fallback to canonical catalog
+    } catch (errLoad) {
+      if (!liveAuth) {
+        setPackages(CANONICAL_FALLBACK_PACKAGES)
+      } else {
+        setPkgErr(
+          errLoad instanceof Error
+            ? errLoad.message
+            : "Không tải được danh sách gói dịch vụ từ máy chủ.",
+        )
+      }
+    } finally {
+      setLoadingPackages(false)
     }
   }, [liveAuth])
 
@@ -303,7 +317,25 @@ export default function RecyclerPackages() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        {loadingPackages && packages.length === 0 ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="flex min-h-[280px] animate-pulse flex-col justify-between rounded-2xl border border-line bg-surface p-4"
+              >
+                <div className="space-y-3">
+                  <div className="h-4 w-24 rounded bg-surface-2" />
+                  <div className="h-5 w-44 rounded bg-surface-3" />
+                  <div className="h-7 w-32 rounded bg-surface-2" />
+                  <div className="h-16 w-full rounded bg-surface-2" />
+                </div>
+                <div className="h-10 w-full rounded-lg bg-surface-2" />
+              </div>
+            ))}
+          </div>
+        ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {packages.map((pkg) => {
             const isBasic = pkg.isDefaultFree || pkg.packageCode.toUpperCase() === "BASIC"
             const isPro = pkg.requiresVerifiedKyb || pkg.packageCode.toUpperCase() === "PRO"
@@ -538,6 +570,7 @@ export default function RecyclerPackages() {
             )
           })}
         </div>
+        )}
 
         {recentOrders.length > 0 && (
           <div className="border-t border-line-soft pt-3">

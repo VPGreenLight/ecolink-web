@@ -48,6 +48,7 @@ Desktop.ini
 .env.local
 .agents/
 .agent/
+.claude/
 AGENTS.md
 GEMINI.md
 

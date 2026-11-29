@@ -6,10 +6,15 @@ import { isSsrSmokeTest } from "@/lib/hydration"
 import {
   createNotificationHubConnection,
   fetchMyNotifications,
+  getOfflineNotifications,
   markAllNotificationsRead,
+  markAllOfflineNotificationsRead,
   markNotificationRead,
+  markOfflineNotificationRead,
   NOTIFICATIONS_UPDATED_EVENT,
+  resolveNotificationTarget,
   type NotificationDto,
+  type NotificationUpdatedDetail,
 } from "@/lib/notificationsApi"
 import { useEntitlements } from "@/lib/servicePackageApi"
 import ConfirmLogoutDialog from "@/components/ConfirmLogoutDialog"
@@ -396,54 +401,22 @@ export default function Navbar() {
   )
 }
 
-interface DropdownNote {
-  id: string
-  title: string
-  message: string
+interface DropdownNote extends NotificationDto {
   time: string
-  isRead: boolean
   isBackend: boolean
 }
 
-const FALLBACK_NOTES: DropdownNote[] = [
-  {
-    id: "n1",
-    title: "Lịch thu gom đã được xác nhận",
-    message: "Cô Ba Thu Gom đã nhận yêu cầu của bạn và chốt khung giờ 10:00 - 12:00.",
-    time: "Hôm nay, 09:34",
-    isRead: false,
-    isBackend: false,
-  },
-  {
-    id: "n2",
-    title: "Biên nhận hoàn tất",
-    message: "Tiền giao dịch BH-2609-0184 đã chuyển về tài khoản của bạn.",
-    time: "Hôm nay, 11:02",
-    isRead: false,
-    isBackend: false,
-  },
-  {
-    id: "n3",
-    title: "Nhắc nhở điểm danh",
-    message: "Bạn bỏ lỡ điểm danh hôm qua, chuỗi đã tính lại từ đầu.",
-    time: "Hôm qua, 20:00",
-    isRead: true,
-    isBackend: false,
-  },
-]
-
-function mapNotificationDto(n: NotificationDto): DropdownNote {
+function mapNotificationDto(n: NotificationDto, isBackend = true): DropdownNote {
   return {
-    id: n.id,
+    ...n,
     title: n.title || "Thông báo hệ thống",
-    message: n.message,
     time: new Date(n.createdAt).toLocaleString("vi-VN"),
-    isRead: n.isRead,
-    isBackend: true,
+    isBackend,
   }
 }
 
 function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
+  const session = useSession()
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<"all" | "unread">("all")
   const [items, setItems] = useState<DropdownNote[]>([])
@@ -477,9 +450,30 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
       return
     }
     if (!live) {
-      setItems(FALLBACK_NOTES)
-      setUnreadCount(FALLBACK_NOTES.filter((n) => !n.isRead).length)
-      return
+      const initial = getOfflineNotifications().map((n) => mapNotificationDto(n, false))
+      setItems(initial)
+      setUnreadCount(initial.filter((n) => !n.isRead).length)
+      const onLocalUpdated = (e: Event) => {
+        const detail = (e as CustomEvent<NotificationUpdatedDetail>).detail
+        if (detail?.readId) {
+          setItems((prev) => {
+            const next = prev.map((it) => (it.id === detail.readId ? { ...it, isRead: true } : it))
+            setUnreadCount(next.filter((it) => !it.isRead).length)
+            return next
+          })
+          return
+        }
+        if (typeof detail?.unreadCount === "number") {
+          setUnreadCount(Math.max(0, detail.unreadCount))
+          if (detail.unreadCount === 0) {
+            setItems((prev) => prev.map((it) => ({ ...it, isRead: true })))
+          }
+        }
+      }
+      window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated)
+      return () => {
+        window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated)
+      }
     }
     let active = true
 
@@ -488,7 +482,7 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
       void fetchMyNotifications({ pageNumber: 1, pageSize: 20 })
         .then((res) => {
           if (!active || !res.success || !res.data) return
-          setItems((res.data.items ?? []).map(mapNotificationDto))
+          setItems((res.data.items ?? []).map((n) => mapNotificationDto(n, true)))
           setUnreadCount(res.data.unreadCount ?? 0)
           setErr("")
         })
@@ -505,7 +499,19 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
     syncNotifications()
 
     const onUpdated = (e: Event) => {
-      const detail = (e as CustomEvent<{ unreadCount?: number; delta?: number }>).detail
+      const detail = (e as CustomEvent<NotificationUpdatedDetail>).detail
+      if (detail?.readId) {
+        setItems((prev) => {
+          const next = prev.map((it) => (it.id === detail.readId ? { ...it, isRead: true } : it))
+          setUnreadCount(
+            typeof detail.unreadCount === "number"
+              ? Math.max(0, detail.unreadCount)
+              : next.filter((it) => !it.isRead).length,
+          )
+          return next
+        })
+        return
+      }
       if (typeof detail?.unreadCount === "number") {
         setUnreadCount(Math.max(0, detail.unreadCount))
         if (detail.unreadCount === 0) {
@@ -557,6 +563,8 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
       } catch {
         // ignore inline error
       }
+    } else {
+      markOfflineNotificationRead(note.id)
     }
   }
 
@@ -565,6 +573,7 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
     if (!live) {
       setItems((prev) => prev.map((x) => ({ ...x, isRead: true })))
       setUnreadCount(0)
+      markAllOfflineNotificationsRead()
       return
     }
     setBusyAll(true)
@@ -671,39 +680,50 @@ function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
                 {filter === "unread" ? "Không có thông báo chưa đọc." : "Chưa có thông báo nào."}
               </p>
             ) : (
-              visibleItems.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleMarkOne(note)}
-                  className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${
-                    note.isRead ? "bg-white" : "bg-brand/[0.04]"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-sm font-bold text-ink">{note.title}</span>
-                    {!note.isRead && (
-                      <span
-                        className="mt-1.5 size-2 shrink-0 rounded-full bg-brand"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                  <p className="text-sm leading-5 text-body">{note.message}</p>
-                  <span className="text-xs text-muted tabular-nums">{note.time}</span>
-                </button>
-              ))
+              visibleItems.map((note) => {
+                const target = resolveNotificationTarget(note, session?.role)
+                return (
+                  <Link
+                    key={note.id}
+                    to={target.to}
+                    role="menuitem"
+                    onClick={() => {
+                      void handleMarkOne(note)
+                      setOpen(false)
+                    }}
+                    className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${
+                      note.isRead ? "bg-white" : "bg-brand/[0.04]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">{note.title}</span>
+                      {!note.isRead && (
+                        <span
+                          className="mt-1.5 size-2 shrink-0 rounded-full bg-brand"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <p className="text-sm leading-5 text-body">{note.message}</p>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted tabular-nums">{note.time}</span>
+                      <span className="text-xs font-semibold text-brand-deep">
+                        {target.label} →
+                      </span>
+                    </div>
+                  </Link>
+                )
+              })
             )}
           </div>
 
           <div className="border-t border-line-soft bg-surface-2/40 px-4 py-2 text-right">
             <Link
-              to="/account/profile"
+              to="/account/notifications"
               onClick={() => setOpen(false)}
               className="inline-flex min-h-9 items-center text-xs font-semibold text-brand-deep hover:underline"
             >
-              Hồ sơ cá nhân →
+              Xem tất cả thông báo →
             </Link>
           </div>
         </div>
