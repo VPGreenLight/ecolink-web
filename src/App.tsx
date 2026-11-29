@@ -1,71 +1,28 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom"
-import Layout from "@/components/Layout"
+import { Suspense, useEffect } from "react"
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom"
 import AuthLayout from "@/components/AuthLayout"
-import Portal from "@/components/Portal"
+import Layout from "@/components/Layout"
 import AdminShell from "@/components/admin/Shell"
 import RequireRole from "@/components/RequireRole"
+import { ROLE_HOME, signOut, syncSessionState, useSession, type Role } from "@/lib/session"
 
-import Home from "@/pages/Home"
-import Blog from "@/pages/Blog"
-import BlogDetail from "@/pages/BlogDetail"
-import Rewards from "@/pages/Rewards"
-import LeaderboardPage from "@/pages/Leaderboard"
-import Scanner from "@/pages/Scanner"
-import MapPage from "@/pages/MapPage"
-import Partners from "@/pages/Partners"
-import Feedback from "@/pages/Feedback"
-import Guidance from "@/pages/Guidance"
-import Waste from "@/pages/Waste"
-import Chat from "@/pages/Chat"
-import JoinRecycler from "@/pages/JoinRecycler"
-import ResetPassword from "@/pages/ResetPassword"
-import Terms from "@/pages/Terms"
-import EcoFactsPage from "@/pages/EcoFactsPage"
-import Login from "@/pages/Login"
-import Register from "@/pages/Register"
-import Logout from "@/pages/Logout"
-import NotFound from "@/pages/NotFound"
+import { PAGES } from "@/lazyPages"
 
-import Profile from "@/pages/account/Profile"
-import Notifications from "@/pages/account/Notifications"
-import Password from "@/pages/account/Password"
-
-import UserHome from "@/pages/user/Home"
-import Handover from "@/pages/user/Handover"
-import Receipt from "@/pages/user/Receipt"
-import Payout from "@/pages/user/Payout"
-import Transactions from "@/pages/user/Transactions"
-import Gamification from "@/pages/user/Gamification"
-
-import RecyclerHome from "@/pages/recycler/Home"
-import Requests from "@/pages/recycler/Requests"
-import Catalog from "@/pages/recycler/Catalog"
-import RecyclerReceipt from "@/pages/recycler/Receipt"
-
-import StaffHome from "@/pages/staff/Home"
-import AiReview from "@/pages/staff/AiReview"
-import Dataset from "@/pages/staff/Dataset"
-import Applications from "@/pages/staff/Applications"
-import Complaints from "@/pages/staff/Complaints"
-import Accounts from "@/pages/staff/Accounts"
-import BlogEditor from "@/pages/staff/BlogEditor"
-import EcoFacts from "@/pages/staff/EcoFacts"
-import Gifts from "@/pages/staff/Gifts"
-import StaffCheckIn from "@/pages/staff/CheckIn"
-
-import AdminHome from "@/pages/admin/Home"
-import Reports from "@/pages/admin/Reports"
-import StaffAccounts from "@/pages/admin/StaffAccounts"
-import Permissions from "@/pages/admin/Permissions"
-import BlogReview from "@/pages/admin/BlogReview"
-import Categories from "@/pages/admin/Categories"
-import Policy from "@/pages/admin/Policy"
-import GamificationConfig from "@/pages/admin/Gamification"
-import LeaderboardConfig from "@/pages/admin/Leaderboard"
-import Fees from "@/pages/admin/Fees"
-import Reconciliation from "@/pages/admin/Reconciliation"
-import AccountProfile from "@/pages/admin/AccountProfile"
-import AccountPassword from "@/pages/admin/AccountPassword"
+/** Trang nạp theo route (xem `src/lazyPages.ts`) - không import tĩnh ở đây
+ *  nữa, để bundle không kéo toàn bộ project vào lần mở đầu tiên. */
+const {
+  Home, Blog, BlogDetail, Rewards, LeaderboardPage, Scanner, MapPage,
+  Feedback, Guidance, Waste, Chat, JoinRecycler, ResetPassword, Terms, EcoFactsPage,
+  Login, Register, Logout, NotFound,
+  Profile, Notifications, Password,
+  Receipt, Payout, Transactions, Gamification,
+  RecyclerHome, RecyclerFacility, RecyclerReviews, RecyclerPackages, Requests, Catalog, RecyclerReceipt,
+  StaffHome, AiReview, Dataset, Applications, Complaints, Accounts, BlogEditor,
+  EcoFacts, Gifts,
+  AdminHome, Reports, StaffAccounts, Permissions, BlogReview, Categories, Policy,
+  GamificationConfig, LeaderboardConfig, Fees, Reconciliation, AccountProfile,
+  AccountPassword,
+} = PAGES
 
 /** Mọi route sau đăng nhập đều khai báo vai trò được vào. Không có route nào
  *  "ai cũng vào được": mọi chức năng đều thuộc đúng một vai trò trong tài
@@ -75,16 +32,54 @@ import AccountPassword from "@/pages/admin/AccountPassword"
  *  thật với `MemoryRouter`, nếu không thì mọi route đều chỉ được test bằng
  *  cách render lẻ từng component — hỏng phần ghép route (RequireRole, Portal,
  *  Layout) thì test vẫn xanh. */
+function StaffWorkspaceShell() {
+  const session = useSession()
+  return <AdminShell role={session?.role === "admin" ? "admin" : "staff"} />
+}
+
+function ChatWorkspaceLayout() {
+  const session = useSession()
+  if (session?.role === "recycler") {
+    return <AdminShell role="recycler" />
+  }
+  return <Layout />
+}
+
+function GlobalAuthListener() {
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === "AUTH_SUCCESS") {
+        const session = syncSessionState(e.data?.session)
+        const role = (e.data?.role as Role) || session?.role || "user"
+        navigate(role === "user" ? "/" : ROLE_HOME[role] || "/")
+      } else if (e.data?.type === "AUTH_LOGOUT") {
+        signOut()
+        navigate("/")
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [navigate])
+
+  return null
+}
+
 export function AppRoutes() {
   return (
-    <Routes>
+    <>
+    <GlobalAuthListener />
+    <Suspense fallback={null}>
+      <Routes>
+        <Route path="/logout" element={<Logout />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+
         {/* auth pages own the whole screen — no nav, no footer */}
         <Route element={<AuthLayout />}>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
         </Route>
-        <Route path="/logout" element={<Logout />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
 
         <Route element={<Layout />}>
           {/* ---- công khai: G-01, và các trang khách xem được ---- */}
@@ -95,7 +90,6 @@ export function AppRoutes() {
           <Route path="leaderboard" element={<LeaderboardPage />} />
           <Route path="scanner" element={<Scanner />} />
           <Route path="map" element={<MapPage />} />
-          <Route path="partners" element={<Partners />} />
           <Route path="feedback" element={<Feedback />} />
           {/* U-02 hướng dẫn phân loại · U-03 tra cứu loại rác · U-04 báo AI sai */}
           <Route path="guidance" element={<Guidance />} />
@@ -106,55 +100,75 @@ export function AppRoutes() {
           <Route path="ecofacts" element={<EcoFactsPage />} />
 
           {/* ---- sau đăng nhập, dùng chung SU-01..SU-04 ---- */}
-          <Route path="account">
+          <Route
+            path="account"
+            element={
+              <RequireRole roles={["user", "recycler", "staff", "admin"]}>
+                <Outlet />
+              </RequireRole>
+            }
+          >
             <Route path="profile" element={<Profile />} />
             <Route path="notifications" element={<Notifications />} />
             <Route path="password" element={<Password />} />
           </Route>
 
-          {/* U-09 / R-05 chatbox: hai vai trò cùng chat với nhau */}
-          <Route
-            path="chat"
-            element={
-              <RequireRole roles={["user", "recycler"]}>
-                <Chat />
-              </RequireRole>
-            }
-          />
-
           {/* ---- phân hệ USER ---- */}
-          <Route element={<RequireRole roles={["user"]}><Portal role="user" /></RequireRole>}>
-            <Route path="user">
-              <Route index element={<UserHome />} />
-              <Route path="handover" element={<Handover />} />
-              <Route path="receipt" element={<Receipt />} />
-              <Route path="payout" element={<Payout />} />
-              <Route path="transactions" element={<Transactions />} />
-              <Route path="gamification" element={<Gamification />} />
-            </Route>
-          </Route>
-
-          {/* ---- phân hệ RECYCLER ---- */}
-          <Route element={<RequireRole roles={["recycler"]}><Portal role="recycler" /></RequireRole>}>
-            <Route path="recycler">
-              <Route index element={<RecyclerHome />} />
-              <Route path="requests" element={<Requests />} />
-              <Route path="catalog" element={<Catalog />} />
-              <Route path="receipt" element={<RecyclerReceipt />} />
-            </Route>
+          <Route element={<RequireRole roles={["user"]}><Outlet /></RequireRole>}>
+            <Route path="user/handover" element={<Navigate to="/chat?newHandover=1" replace />} />
+            <Route path="user/receipt" element={<Receipt />} />
+            <Route path="user/payout" element={<Payout />} />
+            <Route path="user/subscription" element={<Payout />} />
+            <Route path="user/transactions" element={<Transactions />} />
+            <Route path="user/gamification" element={<Gamification />} />
           </Route>
 
           <Route path="*" element={<NotFound />} />
         </Route>
 
+          {/* U-09 / R-05 chatbox:
+              - User dùng Layout công khai;
+              - Recycler giữ nguyên AdminShell (nút menu mobile + sidebar dashboard). */}
+          <Route
+            element={
+              <RequireRole roles={["user", "recycler"]}>
+                <ChatWorkspaceLayout />
+              </RequireRole>
+            }
+          >
+            <Route path="chat" element={<Chat />} />
+          </Route>
+
+          {/* ---- phân hệ RECYCLER ----
+              Dùng chung khung AdminShell với staff/admin để có thanh đầu trang 56px,
+              sidebar sticky desktop và slide-over drawer trên mobile. */}
+          <Route
+            path="/recycler"
+            element={
+              <RequireRole roles={["recycler"]}>
+                <AdminShell role="recycler" />
+              </RequireRole>
+            }
+          >
+            <Route index element={<RecyclerHome />} />
+            <Route path="requests" element={<Requests />} />
+            <Route path="catalog" element={<Catalog />} />
+            <Route path="receipt" element={<RecyclerReceipt />} />
+            <Route path="facility" element={<RecyclerFacility />} />
+            <Route path="reviews" element={<RecyclerReviews />} />
+            <Route path="packages" element={<RecyclerPackages />} />
+            <Route path="notifications" element={<Notifications />} />
+          </Route>
+
           {/* ---- phân hệ STAFF ----
               Nằm NGOÀI <Layout> như admin: khu vực làm việc nội bộ không mượn
-              navbar, footer và tab-bar của app công khai. */}
+              navbar, footer và tab-bar của app công khai.
+              Cho phép Admin điều hướng thẳng vào các hàng đợi xử lý từ Dashboard Admin. */}
           <Route
             path="/staff"
             element={
-              <RequireRole roles={["staff"]}>
-                <AdminShell role="staff" />
+              <RequireRole roles={["staff", "admin"]}>
+                <StaffWorkspaceShell />
               </RequireRole>
             }
           >
@@ -167,9 +181,9 @@ export function AppRoutes() {
             <Route path="blog" element={<BlogEditor />} />
             <Route path="ecofacts" element={<EcoFacts />} />
             <Route path="gifts" element={<Gifts />} />
-            <Route path="checkin" element={<StaffCheckIn />} />
             <Route path="account" element={<AccountProfile />} />
             <Route path="account/password" element={<AccountPassword />} />
+            <Route path="notifications" element={<Notifications />} />
           </Route>
 
           {/* ---- phân hệ ADMIN ----
@@ -196,8 +210,11 @@ export function AppRoutes() {
             <Route path="reconciliation" element={<Reconciliation />} />
             <Route path="account" element={<AccountProfile />} />
             <Route path="account/password" element={<AccountPassword />} />
+            <Route path="notifications" element={<Notifications />} />
           </Route>
       </Routes>
+    </Suspense>
+  </>
   )
 }
 

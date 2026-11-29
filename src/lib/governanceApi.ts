@@ -15,10 +15,11 @@ import {
   apiRequest,
   clearSessionOnUnauthorized,
   fetchWithAutoHost,
+  resolveApiErrorMessage,
   rotateRefreshTokenSingleFlight,
   type ApiResponse,
 } from "@/lib/api"
-import { getAccessToken, getRefreshToken } from "@/lib/session"
+import { getAccessToken, getRefreshToken, isRealJwt } from "@/lib/session"
 
 /* ============================================================================
  * 1. BẢNG ÁNH XẠ QUYỀN HẠN NHÂN VIÊN (CANONICAL <-> UI ALIAS) — BR-ADM-02
@@ -84,6 +85,7 @@ export interface PagedGovernanceResult<T> {
   pageNumber: number
   pageSize: number
   totalCount: number
+  totalRecords?: number
   totalPages: number
 }
 
@@ -531,7 +533,7 @@ export async function getAdminKpiSummary(
       platformFeeRevenueVnd: 0,
       vietQrServiceRevenueVnd: d.vietQrServiceRevenueVnd,
       co2SavedKg: Math.round(d.totalRecycledWeightKg * 1.5),
-      aiAccuracyPercent: d.aiBenchmark?.overallAccuracyPercent ?? 94.6,
+      aiAccuracyPercent: d.aiBenchmark?.overallAccuracyPercent ?? 0,
       pending: {
         aiMisclassifiedCases: d.operationalBacklog?.pendingAiFeedbackCount ?? 0,
         recyclerApplications: d.operationalBacklog?.pendingRecyclerKybCount ?? 0,
@@ -601,7 +603,7 @@ export async function exportAdminReportBlob(
 
   const headers = new Headers()
   const token = getAccessToken()
-  if (token) {
+  if (isRealJwt(token)) {
     headers.set("Authorization", `Bearer ${token}`)
   }
 
@@ -620,13 +622,20 @@ export async function exportAdminReportBlob(
   if (!res.ok) {
     if (res.status === 401) clearSessionOnUnauthorized()
     let errMsg = `Xuất báo cáo thất bại (HTTP ${res.status}).`
+    let detailErrors: string[] | undefined
     try {
-      const json = (await res.json()) as { message?: string; messageCode?: string }
-      if (json?.message) errMsg = json.message
+      const json = (await res.json()) as {
+        message?: string
+        messageCode?: string
+        errors?: string[]
+      }
+      detailErrors = Array.isArray(json?.errors) ? json.errors : undefined
+      const resolved = resolveApiErrorMessage(json?.message, detailErrors)
+      if (resolved) errMsg = resolved
     } catch {
       // ignore non-json
     }
-    throw new ApiError({ status: res.status, message: errMsg })
+    throw new ApiError({ status: res.status, message: errMsg, errors: detailErrors })
   }
 
   const blob = await res.blob()
@@ -935,7 +944,20 @@ export async function getAdminStaffAttendance(query: {
     pageNumber: query.pageNumber ?? 1,
     pageSize: query.pageSize ?? 20,
   })
-  return apiRequest<PagedGovernanceResult<AdminStaffAttendanceRowDto>>(
+  const res = await apiRequest<PagedGovernanceResult<AdminStaffAttendanceRowDto>>(
     `/api/v1/admin/staff/attendance${qs}`,
   )
+  if (res.data) {
+    const raw = res.data as PagedGovernanceResult<AdminStaffAttendanceRowDto> & { totalRecords?: number }
+    const total = raw.totalCount ?? raw.totalRecords ?? raw.items?.length ?? 0
+    return {
+      ...res,
+      data: {
+        ...raw,
+        totalCount: total,
+        totalRecords: total,
+      },
+    }
+  }
+  return res
 }

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import { ApiError } from "@/lib/api"
-import { PageHead, Status, Table, Td } from "@/components/admin/ui"
+import { PageHead, RequiredMark, Status, Table, Td } from "@/components/admin/ui"
 import { POSTS, type Post } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
 import {
   fetchAdminBlogDetail,
   fetchAdminPendingBlogs,
@@ -16,7 +17,6 @@ import {
   type BlogPostDetailDto,
   type BlogPostSummaryDto,
 } from "@/lib/blogApi"
-import { hasLiveBackendAuth } from "@/lib/session"
 
 interface ReviewedRow {
   id: string
@@ -33,7 +33,7 @@ interface ReviewedRow {
  *  Hủy bài luôn bắt buộc có lý do: tác giả đã viết và chờ, họ cần biết sửa
  *  chỗ nào thay vì thấy bài biến mất. Cùng lý do với S-04 từ chối hồ sơ. */
 export default function BlogReview() {
-  const [liveMode] = useState(() => hasLiveBackendAuth())
+  const [liveMode] = useState(() => !isSsrSmokeTest())
   const [offlineList, setOfflineList] = useState<Post[]>(POSTS)
 
   const [pendingLive, setPendingLive] = useState<BlogPostSummaryDto[]>([])
@@ -48,10 +48,10 @@ export default function BlogReview() {
   const debouncedSearch = useDebouncedValue(searchInput, 250)
   const [searchQuery, setSearchQuery] = useState("")
   const [pendingPage, setPendingPage] = useState(1)
-  const [pendingPageSize, setPendingPageSize] = useState(5)
+  const pendingPageSize = FIXED_PAGE_SIZE
   const [donePage, setDonePage] = useState(1)
-  const [donePageSize, setDonePageSize] = useState(10)
-  const [loading, setLoading] = useState(liveMode)
+  const donePageSize = FIXED_PAGE_SIZE
+  const [loading, setLoading] = useState(() => initApiLoading(true))
 
   useEffect(() => {
     setSearchQuery(debouncedSearch.trim())
@@ -62,6 +62,7 @@ export default function BlogReview() {
 
   const [rejectingId, setRejectingId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState("")
+  const [rejectErr, setRejectErr] = useState("")
   const [flash, setFlash] = useState("")
   const [error, setError] = useState("")
 
@@ -155,10 +156,11 @@ export default function BlogReview() {
 
   const submitRejectLive = async (post: BlogPostSummaryDto) => {
     const trimmed = rejectReason.trim()
-    if (!trimmed) {
-      setError("Vui lòng nhập lý do hủy bài trước khi xác nhận.")
+    if (trimmed.length < 5 || trimmed.length > 500) {
+      setRejectErr("Lý do hủy/từ chối bài viết phải từ 5 đến 500 ký tự.")
       return
     }
+    setRejectErr("")
     setBusyId(post.id)
     setError("")
     setFlash("")
@@ -200,10 +202,11 @@ export default function BlogReview() {
 
   const submitRejectOffline = (id: string) => {
     const trimmed = rejectReason.trim()
-    if (!trimmed) {
-      setError("Vui lòng nhập lý do hủy bài trước khi xác nhận.")
+    if (trimmed.length < 5 || trimmed.length > 500) {
+      setRejectErr("Lý do hủy/từ chối bài viết phải từ 5 đến 500 ký tự.")
       return
     }
+    setRejectErr("")
     setError("")
     setOfflineList((ls) =>
       ls.map((p) => (p.id === id ? { ...p, status: "rejected", note: trimmed } : p)),
@@ -427,12 +430,25 @@ export default function BlogReview() {
                   </div>
 
                   {isRejecting && (
-                    <div className="mt-1 flex flex-col gap-3 rounded-xl border border-bad/25 bg-bad/5 p-4">
+                    <form
+                      noValidate
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void submitRejectLive(p)
+                      }}
+                      className="mt-1 flex flex-col gap-3 rounded-xl border border-bad/25 bg-bad/5 p-4"
+                    >
+                      {rejectErr && (
+                        <p role="alert" className="text-[13px] font-semibold text-bad">
+                          {rejectErr}
+                        </p>
+                      )}
                       <label
                         htmlFor={`reject-reason-${p.id}`}
                         className="text-sm font-semibold text-ink"
                       >
                         Lý do hủy bài {code} (tác giả sẽ thấy lý do này)
+                        <RequiredMark />
                       </label>
                       <textarea
                         id={`reject-reason-${p.id}`}
@@ -444,9 +460,8 @@ export default function BlogReview() {
                       />
                       <div className="flex flex-wrap gap-2">
                         <button
-                          type="button"
+                          type="submit"
                           disabled={isBusy}
-                          onClick={() => void submitRejectLive(p)}
                           className="btn-primary h-10 bg-bad px-4 text-sm hover:bg-bad/90"
                         >
                           Xác nhận hủy bài
@@ -457,6 +472,7 @@ export default function BlogReview() {
                           onClick={() => {
                             setRejectingId(null)
                             setRejectReason("")
+                            setRejectErr("")
                             setError("")
                           }}
                           className="btn-ghost h-10 px-4 text-sm"
@@ -464,7 +480,7 @@ export default function BlogReview() {
                           Đóng
                         </button>
                       </div>
-                    </div>
+                    </form>
                   )}
                 </li>
               )
@@ -475,8 +491,6 @@ export default function BlogReview() {
             pageSize={pendingPageSize}
             totalCount={pendingLive.length}
             onPageChange={setPendingPage}
-            onPageSizeChange={setPendingPageSize}
-            pageSizeOptions={[5, 10, 20]}
             itemLabel="bài chờ duyệt"
           />
           </>
@@ -525,7 +539,19 @@ export default function BlogReview() {
                   </div>
 
                   {isRejecting && (
-                    <div className="mt-1 flex flex-col gap-3 rounded-xl border border-bad/25 bg-bad/5 p-4">
+                    <form
+                      noValidate
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        submitRejectOffline(p.id)
+                      }}
+                      className="mt-1 flex flex-col gap-3 rounded-xl border border-bad/25 bg-bad/5 p-4"
+                    >
+                      {rejectErr && (
+                        <p role="alert" className="text-[13px] font-semibold text-bad">
+                          {rejectErr}
+                        </p>
+                      )}
                       <label
                         htmlFor={`reject-reason-${p.id}`}
                         className="text-sm font-semibold text-ink"
@@ -542,8 +568,7 @@ export default function BlogReview() {
                       />
                       <div className="flex flex-wrap gap-2">
                         <button
-                          type="button"
-                          onClick={() => submitRejectOffline(p.id)}
+                          type="submit"
                           className="btn-primary h-10 bg-bad px-4 text-sm hover:bg-bad/90"
                         >
                           Xác nhận hủy bài
@@ -553,6 +578,7 @@ export default function BlogReview() {
                           onClick={() => {
                             setRejectingId(null)
                             setRejectReason("")
+                            setRejectErr("")
                             setError("")
                           }}
                           className="btn-ghost h-10 px-4 text-sm"
@@ -560,7 +586,7 @@ export default function BlogReview() {
                           Đóng
                         </button>
                       </div>
-                    </div>
+                    </form>
                   )}
                 </li>
               )
@@ -571,8 +597,6 @@ export default function BlogReview() {
             pageSize={pendingPageSize}
             totalCount={filteredOfflinePending.length}
             onPageChange={setPendingPage}
-            onPageSizeChange={setPendingPageSize}
-            pageSizeOptions={[5, 10, 20]}
             itemLabel="bài chờ duyệt"
           />
           </>
@@ -582,6 +606,38 @@ export default function BlogReview() {
       <section>
         <h2 className="text-base font-bold text-ink">Đã xử lý ({doneRows.length})</h2>
         <div className="mt-3">
+          {pagedDoneRows.length === 0 ? (
+            <p className="card px-4 py-6 text-center text-[13px] text-muted md:hidden">
+              Chưa có bài viết nào đã xuất bản hoặc bị hủy.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3 md:hidden">
+              {pagedDoneRows.map((p) => (
+                <li key={p.id} className="card flex flex-col gap-2 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs font-semibold tabular-nums text-muted">{p.code}</span>
+                      <p className="mt-0.5 font-bold leading-snug text-ink break-words">
+                        {p.slug && p.status === "published" ? (
+                          <Link to={`/blog/${p.slug}`} className="hover:text-brand hover:underline">
+                            {p.title}
+                          </Link>
+                        ) : (
+                          p.title
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted">{p.author}</p>
+                    </div>
+                    <Status tone={p.status === "published" ? "ok" : "off"}>
+                      {p.status === "published" ? "Đã xuất bản" : "Đã hủy"}
+                    </Status>
+                  </div>
+                  {p.note && <p className="text-xs text-body break-words">{p.note}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="hidden md:block">
           <Table head={["Mã", "Tiêu đề", "Tác giả", "Kết quả", "Lý do"]}>
             {pagedDoneRows.length === 0 ? (
               <tr>
@@ -613,12 +669,12 @@ export default function BlogReview() {
               ))
             )}
           </Table>
+          </div>
           <PaginationBar
             page={donePage}
             pageSize={donePageSize}
             totalCount={doneRows.length}
             onPageChange={setDonePage}
-            onPageSizeChange={setDonePageSize}
             itemLabel="bài đã xử lý"
           />
         </div>

@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
-import { PageHead, Field, Status, Table, Td } from "@/components/Portal"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
+import { PageHead, Field, FormRequiredLegend, Status, Table, Td } from "@/components/Portal"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import { POSTS, type Post } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { ApiError } from "@/lib/api"
+import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
+import { hasLiveBackendAuth } from "@/lib/session"
 import {
   createStaffBlog,
   deleteStaffBlog,
@@ -17,7 +20,6 @@ import {
   uploadBlogMedia,
   type BlogPostSummaryDto,
 } from "@/lib/blogApi"
-import { hasLiveBackendAuth } from "@/lib/session"
 
 const BLOG_STATUS_META: Record<string, { label: string; tone: "wait" | "ok" | "off" | "todo" }> = {
   Draft: { label: "Bản nháp", tone: "todo" },
@@ -27,10 +29,10 @@ const BLOG_STATUS_META: Record<string, { label: string; tone: "wait" | "ok" | "o
 
 /** S-08 Soạn thảo bài đăng Blog. */
 export default function BlogEditor() {
-  const [liveMode] = useState(() => hasLiveBackendAuth())
+  const [liveMode] = useState(() => !isSsrSmokeTest())
   const [offlineList, setOfflineList] = useState<Post[]>(POSTS)
   const [liveList, setLiveList] = useState<BlogPostSummaryDto[]>([])
-  const [loading, setLoading] = useState(liveMode)
+  const [loading, setLoading] = useState(() => initApiLoading(true))
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [rejectionFeedback, setRejectionFeedback] = useState<string | null>(null)
@@ -42,12 +44,13 @@ export default function BlogEditor() {
   const [uploading, setUploading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [flash, setFlash] = useState("")
+  const [errMsg, setErrMsg] = useState("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebouncedValue(search, 250)
   const [statusFilter, setStatusFilter] = useState<"all" | "Draft" | "Approved">("all")
   const [pendingPage, setPendingPage] = useState(1)
   const [restPage, setRestPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
+  const pageSize = FIXED_PAGE_SIZE
 
   const loadStaffPosts = async () => {
     setLoading(true)
@@ -77,8 +80,19 @@ export default function BlogEditor() {
 
   const handleUploadCover = async (file?: File) => {
     if (!file || !liveMode) return
-    setUploading(true)
+    setErrMsg("")
     setFlash("")
+    const validType =
+      /^image\/(jpeg|jpg|png|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
+    if (!validType) {
+      setErrMsg(`Tệp "${file.name}" không phải ảnh JPG, PNG hoặc WEBP hợp lệ.`)
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrMsg(`Ảnh bìa "${file.name}" vượt quá dung lượng tối đa 5 MB.`)
+      return
+    }
+    setUploading(true)
     try {
       const res = await uploadBlogMedia(file)
       if (res.data?.url || res.data?.fileUrl) {
@@ -86,28 +100,40 @@ export default function BlogEditor() {
         setFlash("Đã tải ảnh bìa lên máy chủ thành công.")
       }
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Tải ảnh bìa thất bại.")
+      setErrMsg(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Tải ảnh bìa thất bại.")
     } finally {
       setUploading(false)
     }
   }
 
   const handleSave = async (submitForApproval: boolean) => {
-    if (!liveMode) {
-      if (title.trim().length < 10) {
-        setFlash("Tiêu đề cần ít nhất 10 ký tự.")
-        return
-      }
-      if (excerpt.trim().length < 30) {
-        setFlash("Tóm tắt cần ít nhất 30 ký tự để người đọc biết bài nói gì.")
+    setErrMsg("")
+    setFlash("")
+    const cleanTitle = title.trim()
+    const cleanSummary = excerpt.trim()
+    const cleanContent = content.trim()
+    const cleanCover = coverImageUrl.trim()
+
+    if (cleanTitle.length < 10 || cleanTitle.length > 150) {
+      setErrMsg("Tiêu đề bài viết phải từ 10 đến 150 ký tự.")
+      return
+    }
+    if (cleanSummary.length > 500) {
+      setErrMsg("Tóm tắt bài viết không được vượt quá 500 ký tự.")
+      return
+    }
+
+    if (!liveMode && !hasLiveBackendAuth()) {
+      if (cleanSummary.length < 10) {
+        setErrMsg("Tóm tắt cần ít nhất 10 ký tự để người đọc biết bài nói gì.")
         return
       }
       const id = `BL-${String(offlineList.length + 89).padStart(4, "0")}`
       setOfflineList((ls) => [
         {
           id,
-          title: title.trim(),
-          excerpt: excerpt.trim(),
+          title: cleanTitle,
+          excerpt: cleanSummary,
           author: "Lê Thu Hà",
           date: "30/09/2026",
           status: "pending",
@@ -120,9 +146,23 @@ export default function BlogEditor() {
       return
     }
 
+    if (submitForApproval) {
+      if (cleanSummary.length < 10) {
+        setErrMsg("Vui lòng nhập tóm tắt tối thiểu 10 ký tự trước khi gửi Admin duyệt.")
+        return
+      }
+      if (cleanContent.length < 20) {
+        setErrMsg("Nội dung bài viết phải có tối thiểu 20 ký tự trước khi gửi Admin duyệt.")
+        return
+      }
+      if (!cleanCover) {
+        setErrMsg("Vui lòng nhập hoặc tải lên URL ảnh bìa trước khi gửi Admin duyệt.")
+        return
+      }
+    }
+
     if (saving) return
     setSaving(true)
-    setFlash("")
     const tags = tagsText
       .split(",")
       .map((s) => s.trim())
@@ -131,10 +171,10 @@ export default function BlogEditor() {
 
     try {
       const payload = {
-        title: title.trim(),
-        summary: excerpt.trim() || null,
-        content: content.trim() || null,
-        coverImageUrl: coverImageUrl.trim() || null,
+        title: cleanTitle,
+        summary: cleanSummary || null,
+        content: cleanContent || null,
+        coverImageUrl: cleanCover || null,
         tags,
         submitForApproval,
       }
@@ -150,7 +190,7 @@ export default function BlogEditor() {
       resetForm()
       await loadStaffPosts()
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Không thể lưu bài viết.")
+      setErrMsg(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể lưu bài viết.")
     } finally {
       setSaving(false)
     }
@@ -158,6 +198,7 @@ export default function BlogEditor() {
 
   const handleEdit = async (id: string) => {
     setFlash("")
+    setErrMsg("")
     try {
       const res = await fetchStaffBlogDetail(id)
       if (!res.data) return
@@ -171,7 +212,7 @@ export default function BlogEditor() {
       setTagsText((d.tags ?? []).join(", "))
       window.scrollTo({ top: 0, behavior: "smooth" })
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Không tải được chi tiết bài viết.")
+      setErrMsg(err instanceof Error ? err.message : "Không tải được chi tiết bài viết.")
     }
   }
 
@@ -233,6 +274,7 @@ export default function BlogEditor() {
         noValidate
         className="card flex flex-col gap-5 p-5 md:p-6"
       >
+        <FormRequiredLegend />
         {editingId && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/25 bg-brand/6 px-4 py-2.5 text-sm">
             <span className="font-semibold text-brand-deep">
@@ -249,7 +291,7 @@ export default function BlogEditor() {
           </div>
         )}
 
-        <Field label="Tiêu đề" hint="Từ 10 đến 150 ký tự.">
+        <Field label="Tiêu đề" required hint="Từ 10 đến 150 ký tự.">
           <input
             className="input"
             value={title}
@@ -261,7 +303,7 @@ export default function BlogEditor() {
           />
         </Field>
 
-        <Field label="Tóm tắt" hint="Hai ba câu, hiện ở đầu bài và trong danh sách bài mới.">
+        <Field label="Tóm tắt" required hint="Hai ba câu, hiện ở đầu bài và trong danh sách bài mới.">
           <textarea
             className="input h-auto resize-y py-3 leading-6"
             rows={2}
@@ -276,7 +318,7 @@ export default function BlogEditor() {
 
         {liveMode && (
           <>
-            <Field label="Nội dung bài viết" hint="Bắt buộc khi gửi Admin duyệt (hỗ trợ văn bản hoặc HTML).">
+            <Field label="Nội dung bài viết" required hint="Bắt buộc khi gửi Admin duyệt (hỗ trợ văn bản hoặc HTML).">
               <textarea
                 className="input h-auto resize-y py-3 leading-6"
                 rows={6}
@@ -290,7 +332,7 @@ export default function BlogEditor() {
             </Field>
 
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="URL ảnh bìa (hoặc tải ảnh)" hint="Bắt buộc khi gửi duyệt (.jpg, .png, .webp).">
+              <Field label="URL ảnh bìa (hoặc tải ảnh)" required hint="Bắt buộc khi gửi duyệt (.jpg, .png, .webp).">
                 <div className="flex flex-col gap-2">
                   <input
                     className="input"
@@ -321,6 +363,15 @@ export default function BlogEditor() {
               </Field>
             </div>
           </>
+        )}
+
+        {errMsg && (
+          <p
+            role="alert"
+            className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-[13px] font-medium text-warn"
+          >
+            {errMsg}
+          </p>
         )}
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line-soft pt-4">
@@ -385,6 +436,49 @@ export default function BlogEditor() {
                 <p className="text-sm text-muted">Đang tải danh sách bài viết...</p>
               ) : (
                 <>
+                  {pagedPendingLive.length === 0 ? (
+                    <p className="card px-4 py-6 text-center text-xs text-muted md:hidden">
+                      Không có bài chờ duyệt nào khớp bộ lọc.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-3 md:hidden">
+                      {pagedPendingLive.map((p) => (
+                        <li key={p.id} className="card flex flex-col gap-2.5 p-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-mono text-xs tabular-nums text-muted">
+                                {formatBlogCode(p.id)}
+                              </span>
+                              <p className="mt-0.5 font-bold leading-snug text-ink break-words">{p.title}</p>
+                            </div>
+                            <Status tone="wait">Chờ duyệt</Status>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 border-t border-line-soft pt-2.5 text-xs">
+                            <span className="tabular-nums text-muted">
+                              {formatViDate(p.submittedAt || p.updatedAt)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await recallStaffBlog(p.id)
+                                  setFlash("Đã thu hồi bài viết về bản nháp.")
+                                  setErrMsg("")
+                                  await loadStaffPosts()
+                                } catch (err) {
+                                  setErrMsg(err instanceof Error ? err.message : "Thu hồi thất bại.")
+                                }
+                              }}
+                              className="font-semibold text-brand hover:underline"
+                            >
+                              Thu hồi
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="hidden md:block">
                   <Table head={["Mã", "Tiêu đề", "Ngày gửi", "Trạng thái", "Thao tác"]}>
                     {pagedPendingLive.length === 0 ? (
                       <tr>
@@ -412,9 +506,10 @@ export default function BlogEditor() {
                                 try {
                                   await recallStaffBlog(p.id)
                                   setFlash("Đã thu hồi bài viết về bản nháp.")
+                                  setErrMsg("")
                                   await loadStaffPosts()
                                 } catch (err) {
-                                  setFlash(err instanceof Error ? err.message : "Thu hồi thất bại.")
+                                  setErrMsg(err instanceof Error ? err.message : "Thu hồi thất bại.")
                                 }
                               }}
                               className="text-xs font-semibold text-brand hover:underline"
@@ -426,12 +521,12 @@ export default function BlogEditor() {
                       ))
                     )}
                   </Table>
+                  </div>
                   <PaginationBar
                     page={pendingPage}
                     pageSize={pageSize}
                     totalCount={pendingLive.length}
                     onPageChange={setPendingPage}
-                    onPageSizeChange={setPageSize}
                     itemLabel="bài chờ duyệt"
                   />
                 </>
@@ -444,6 +539,89 @@ export default function BlogEditor() {
               Bản nháp &amp; Đã xuất bản ({restLive.length})
             </h2>
             <div className="mt-3">
+              {pagedRestLive.length === 0 ? (
+                <p className="card px-4 py-6 text-center text-xs text-muted md:hidden">
+                  Không có bài viết nào khớp bộ lọc.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-3 md:hidden">
+                  {pagedRestLive.map((p) => {
+                    const meta = BLOG_STATUS_META[p.status] ?? {
+                      label: p.status,
+                      tone: "off" as const,
+                    }
+                    const isDraft = p.status === "Draft"
+                    return (
+                      <li key={p.id} className="card flex flex-col gap-2.5 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-xs tabular-nums text-muted">
+                              {formatBlogCode(p.id)}
+                            </span>
+                            <p className="mt-0.5 font-bold leading-snug text-ink break-words">{p.title}</p>
+                          </div>
+                          <Status tone={meta.tone}>{meta.label}</Status>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2.5 text-xs">
+                          <span className="tabular-nums text-muted">
+                            {formatViDate(p.publishedAt || p.updatedAt)}
+                          </span>
+                          {isDraft ? (
+                            <div className="flex flex-wrap gap-3 font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => void handleEdit(p.id)}
+                                className="text-brand hover:underline"
+                              >
+                                Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await submitStaffBlog(p.id)
+                                    setFlash("Đã nộp bài lên hàng đợi Admin.")
+                                    setErrMsg("")
+                                    await loadStaffPosts()
+                                  } catch (err) {
+                                    setErrMsg(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Bài cần có ảnh bìa và nội dung trước khi nộp duyệt.",
+                                    )
+                                  }
+                                }}
+                                className="text-brand-deep hover:underline"
+                              >
+                                Nộp duyệt
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteStaffBlog(p.id)
+                                    setFlash("Đã xóa bản nháp.")
+                                    setErrMsg("")
+                                    await loadStaffPosts()
+                                  } catch (err) {
+                                    setErrMsg(err instanceof Error ? err.message : "Không thể xóa.")
+                                  }
+                                }}
+                                className="text-warn hover:underline"
+                              >
+                                Xóa
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-muted">/{p.slug}</span>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <div className="hidden md:block">
               <Table head={["Mã", "Tiêu đề", "Cập nhật", "Trạng thái", "Thao tác"]}>
                 {pagedRestLive.length === 0 ? (
                   <tr>
@@ -486,9 +664,10 @@ export default function BlogEditor() {
                                 try {
                                   await submitStaffBlog(p.id)
                                   setFlash("Đã nộp bài lên hàng đợi Admin.")
+                                  setErrMsg("")
                                   await loadStaffPosts()
                                 } catch (err) {
-                                  setFlash(
+                                  setErrMsg(
                                     err instanceof Error
                                       ? err.message
                                       : "Bài cần có ảnh bìa và nội dung trước khi nộp duyệt.",
@@ -505,9 +684,10 @@ export default function BlogEditor() {
                                 try {
                                   await deleteStaffBlog(p.id)
                                   setFlash("Đã xóa bản nháp.")
+                                  setErrMsg("")
                                   await loadStaffPosts()
                                 } catch (err) {
-                                  setFlash(err instanceof Error ? err.message : "Không thể xóa.")
+                                  setErrMsg(err instanceof Error ? err.message : "Không thể xóa.")
                                 }
                               }}
                               className="text-warn hover:underline"
@@ -524,12 +704,12 @@ export default function BlogEditor() {
                 })
                 )}
               </Table>
+              </div>
               <PaginationBar
                 page={restPage}
                 pageSize={pageSize}
                 totalCount={restLive.length}
                 onPageChange={setRestPage}
-                onPageSizeChange={setPageSize}
                 itemLabel="bài viết"
               />
             </div>
@@ -540,6 +720,23 @@ export default function BlogEditor() {
           <section>
             <h2 className="text-base font-bold text-ink">Chờ duyệt ({pendingOffline.length})</h2>
             <div className="mt-3">
+              <ul className="flex flex-col gap-3 md:hidden">
+                {pagedPendingOffline.map((p) => (
+                  <li key={p.id} className="card flex flex-col gap-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-semibold tabular-nums text-muted">{p.id}</span>
+                        <p className="mt-0.5 font-bold leading-snug text-ink break-words">{p.title}</p>
+                      </div>
+                      <Status tone="wait">Chờ duyệt</Status>
+                    </div>
+                    <p className="text-xs text-muted">
+                      {p.author} · {p.date}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden md:block">
               <Table head={["Mã", "Tiêu đề", "Tác giả", "Ngày", "Trạng thái"]}>
                 {pagedPendingOffline.map((p) => (
                   <tr key={p.id}>
@@ -553,12 +750,12 @@ export default function BlogEditor() {
                   </tr>
                 ))}
               </Table>
+              </div>
               <PaginationBar
                 page={pendingPage}
                 pageSize={pageSize}
                 totalCount={pendingOffline.length}
                 onPageChange={setPendingPage}
-                onPageSizeChange={setPageSize}
                 itemLabel="bài chờ duyệt"
               />
             </div>
@@ -567,6 +764,24 @@ export default function BlogEditor() {
           <section>
             <h2 className="text-base font-bold text-ink">Đã xử lý ({restOffline.length})</h2>
             <div className="mt-3">
+              <ul className="flex flex-col gap-3 md:hidden">
+                {pagedRestOffline.map((p) => (
+                  <li key={p.id} className="card flex flex-col gap-2 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-semibold tabular-nums text-muted">{p.id}</span>
+                        <p className="mt-0.5 font-bold leading-snug text-ink break-words">{p.title}</p>
+                      </div>
+                      <Status tone={p.status === "published" ? "ok" : "off"}>
+                        {p.status === "published" ? "Đã xuất bản" : "Bị từ chối"}
+                      </Status>
+                    </div>
+                    <p className="text-xs text-muted">{p.date}</p>
+                    {p.note && <p className="text-xs text-body">{p.note}</p>}
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden md:block">
               <Table head={["Mã", "Tiêu đề", "Ngày", "Kết quả", "Lý do"]}>
                 {pagedRestOffline.map((p) => (
                   <tr key={p.id}>
@@ -582,12 +797,12 @@ export default function BlogEditor() {
                   </tr>
                 ))}
               </Table>
+              </div>
               <PaginationBar
                 page={restPage}
                 pageSize={pageSize}
                 totalCount={restOffline.length}
                 onPageChange={setRestPage}
-                onPageSizeChange={setPageSize}
                 itemLabel="bài đã xử lý"
               />
             </div>

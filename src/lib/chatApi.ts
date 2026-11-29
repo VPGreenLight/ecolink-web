@@ -17,6 +17,7 @@ import {
   clearSessionOnUnauthorized,
   fetchWithAutoHost,
   getResolvedApiHost,
+  resolveApiErrorMessage,
   rotateRefreshTokenSingleFlight,
 } from "@/lib/api"
 import type { ApiResponse } from "@/lib/api"
@@ -26,6 +27,8 @@ import {
   getAccessToken,
   getRefreshToken,
   getSession,
+  hasLiveBackendAuth,
+  isRealJwt,
   isStoredAccessTokenExpired,
 } from "@/lib/session"
 import type { Role } from "@/lib/session"
@@ -180,7 +183,7 @@ export async function ensureInquiryOrderForPartner(params: {
 
 async function resolveEffectiveBearerToken(): Promise<string | null> {
   let direct = getAccessToken()
-  if (direct && isStoredAccessTokenExpired(10)) {
+  if (direct && isRealJwt(direct) && isStoredAccessTokenExpired(10)) {
     if (getRefreshToken()) {
       direct = await rotateRefreshTokenSingleFlight()
     } else {
@@ -188,13 +191,13 @@ async function resolveEffectiveBearerToken(): Promise<string | null> {
       return null
     }
   }
-  if (direct) return direct
+  if (isRealJwt(direct)) return direct
 
   const currentSession = getSession()
   if (currentSession?.fromBackend) {
     if (getRefreshToken()) {
       const renewed = await rotateRefreshTokenSingleFlight()
-      if (renewed) return renewed
+      if (renewed && isRealJwt(renewed)) return renewed
     } else {
       clearSessionOnUnauthorized()
     }
@@ -202,12 +205,23 @@ async function resolveEffectiveBearerToken(): Promise<string | null> {
   }
 
   const r: Role = currentSession?.role || "user"
-  return ensureRoleJwt(r).catch(() => null)
+  const demoToken = await ensureRoleJwt(r).catch(() => null)
+  return isRealJwt(demoToken) ? demoToken : null
 }
 
 export async function getEffectiveAuthHeader(): Promise<Record<string, string>> {
-  const token = await resolveEffectiveBearerToken()
-  return token ? { Authorization: `Bearer ${token}` } : {}
+  // Nếu đã có JWT trong RAM thì gửi Bearer, còn nếu đang dùng phiên HttpOnly Cookie sau reload thì trả {} để Cookie tự gửi
+  const direct = getAccessToken()
+  if (isRealJwt(direct)) {
+    if (isStoredAccessTokenExpired(10) && getRefreshToken()) {
+      const renewed = await rotateRefreshTokenSingleFlight()
+      return isRealJwt(renewed) ? { Authorization: `Bearer ${renewed}` } : {}
+    }
+    return { Authorization: `Bearer ${direct}` }
+  }
+  if (direct) return {}
+  const fallbackToken = await resolveEffectiveBearerToken()
+  return isRealJwt(fallbackToken) ? { Authorization: `Bearer ${fallbackToken}` } : {}
 }
 
 /**
@@ -330,9 +344,28 @@ export async function uploadChatAttachment(
         const json = (await res.json()) as ApiResponse<ChatAttachmentUploadResponseDto>
         if (json?.data) return json.data
       }
-    } catch {
-      // Fallback
+
+      if (hasLiveBackendAuth() || !res.ok) {
+        let errMsg = `Không thể tải ảnh đính kèm (HTTP ${res.status}).`
+        let detailErrors: string[] | undefined
+        try {
+          const parsed = (await res.json()) as { message?: string; errors?: string[] }
+          detailErrors = Array.isArray(parsed?.errors) ? parsed.errors : undefined
+          errMsg = resolveApiErrorMessage(parsed?.message, detailErrors) || errMsg
+        } catch {
+          // ignore non-json
+        }
+        throw new ApiError({ status: res.status, message: errMsg, errors: detailErrors })
+      }
+    } catch (err) {
+      if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+        throw err
+      }
     }
+  }
+
+  if (hasLiveBackendAuth()) {
+    throw new Error("Không thể tải ảnh đính kèm lên máy chủ.")
   }
 
   // Fallback data URL cho demo

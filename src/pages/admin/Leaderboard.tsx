@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useState } from "react"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import { ApiError } from "@/lib/api"
-import { PageHead, Field, Status } from "@/components/admin/ui"
+import { Field, FormRequiredLegend, PageHead, Status } from "@/components/admin/ui"
 import { CYCLES } from "@/data/ops"
 import { LEADERBOARD, fmt } from "@/data/rewards"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { formatViDate } from "@/lib/blogApi"
+import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
 import {
   activateLeaderboardCycle,
   createLeaderboardCycle,
   fetchLeaderboard,
   fetchLeaderboardCycles,
   finalizeLeaderboardCycle,
+  updateLeaderboardCycle,
   type LeaderboardCycleDto,
   type LeaderboardViewDto,
 } from "@/lib/gamificationApi"
-import { hasLiveBackendAuth } from "@/lib/session"
 
 const PERIOD_LABEL: Record<string, string> = {
   Weekly: "Theo tuần",
@@ -57,7 +58,7 @@ function statusMeta(cycle: LeaderboardCycleDto): {
  *  chu kỳ đang bật — bảng nào không bật thì không render, không phải render
  *  rồi ghi "tạm thời không xếp hạng". */
 export default function LeaderboardConfig() {
-  const [liveMode] = useState(() => hasLiveBackendAuth())
+  const [liveMode] = useState(() => !isSsrSmokeTest())
 
   // Offline / SSR fallback
   const [on, setOn] = useState<string>(CYCLES.find((c) => c.active)!.id)
@@ -66,11 +67,12 @@ export default function LeaderboardConfig() {
   const [cycles, setCycles] = useState<LeaderboardCycleDto[]>([])
   const [board, setBoard] = useState<LeaderboardViewDto | null>(null)
   const [selectedCycleId, setSelectedCycleId] = useState<string>("")
-  const [loading, setLoading] = useState(liveMode)
+  const [loading, setLoading] = useState(() => initApiLoading(true))
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmFinalizeId, setConfirmFinalizeId] = useState<string | null>(null)
 
   const [showCreate, setShowCreate] = useState(false)
+  const [editingCycleId, setEditingCycleId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState("")
   const [periodType, setPeriodType] = useState<"Weekly" | "Monthly" | "Quarterly">("Monthly")
@@ -87,7 +89,7 @@ export default function LeaderboardConfig() {
   const debouncedBoardSearch = useDebouncedValue(boardSearch, 250)
   const [boardRoleFilter, setBoardRoleFilter] = useState<"all" | "User" | "Recycler">("all")
   const [boardPage, setBoardPage] = useState(1)
-  const [boardPageSize, setBoardPageSize] = useState(10)
+  const boardPageSize = FIXED_PAGE_SIZE
 
   const loadData = useCallback(async (preferredCycleId?: string) => {
     setLoading(true)
@@ -180,41 +182,84 @@ export default function LeaderboardConfig() {
     }
   }
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openEditCycle = (c: LeaderboardCycleDto) => {
+    setEditingCycleId(c.id)
+    setName(c.name)
+    setPeriodType(
+      c.periodType === "Weekly" || c.periodType === "Quarterly" ? c.periodType : "Monthly",
+    )
+    setStartsAt(c.startsAt.slice(0, 10))
+    setEndsAt(c.endsAt.slice(0, 10))
+    setTop1Bonus(c.top1BonusPoints)
+    setTop2Bonus(c.top2BonusPoints)
+    setTop3Bonus(c.top3BonusPoints)
+    setActivateNow(c.isActive)
+    setError("")
+    setFlash("")
+    setShowCreate(true)
+  }
+
+  const handleSaveCycle = async (e: React.FormEvent) => {
     e.preventDefault()
     setError("")
     setFlash("")
     const trimmed = name.trim()
-    if (!trimmed) {
-      setError("Vui lòng nhập tên chu kỳ bảng xếp hạng.")
+    if (trimmed.length < 3 || trimmed.length > 150) {
+      setError("Tên chu kỳ bảng xếp hạng phải từ 3 đến 150 ký tự.")
       return
     }
     if (!startsAt || !endsAt || endsAt <= startsAt) {
       setError("Ngày kết thúc phải sau ngày bắt đầu.")
       return
     }
+    const b1 = Math.round(top1Bonus)
+    const b2 = Math.round(top2Bonus)
+    const b3 = Math.round(top3Bonus)
+    if (b1 < 0 || b2 < 0 || b3 < 0) {
+      setError("Điểm thưởng Top 1/2/3 không được âm.")
+      return
+    }
+    if (b1 < b2 || b2 < b3) {
+      setError("Điểm thưởng phải giảm dần: Thưởng Top 1 >= Thưởng Top 2 >= Thưởng Top 3.")
+      return
+    }
 
     setCreating(true)
+    const payload = {
+      name: trimmed,
+      periodType,
+      startsAt: new Date(`${startsAt}T00:00:00Z`).toISOString(),
+      endsAt: new Date(`${endsAt}T23:59:59Z`).toISOString(),
+      isActive: activateNow,
+      top1BonusPoints: b1,
+      top2BonusPoints: b2,
+      top3BonusPoints: b3,
+    }
     try {
-      const res = await createLeaderboardCycle({
-        name: trimmed,
-        periodType,
-        startsAt: new Date(`${startsAt}T00:00:00Z`).toISOString(),
-        endsAt: new Date(`${endsAt}T23:59:59Z`).toISOString(),
-        isActive: activateNow,
-        top1BonusPoints: Math.max(0, Math.round(top1Bonus)),
-        top2BonusPoints: Math.max(0, Math.round(top2Bonus)),
-        top3BonusPoints: Math.max(0, Math.round(top3Bonus)),
-      })
-      const created = res.data
-      setName("")
-      setActivateNow(false)
-      setShowCreate(false)
-      await loadData(created?.id)
-      setFlash(`Đã tạo chu kỳ "${created?.name ?? trimmed}".`)
+      if (editingCycleId) {
+        const res = await updateLeaderboardCycle(editingCycleId, payload)
+        setEditingCycleId(null)
+        setName("")
+        setActivateNow(false)
+        setShowCreate(false)
+        await loadData(res.data?.id ?? editingCycleId)
+        setFlash(`Đã cập nhật chu kỳ "${res.data?.name ?? trimmed}".`)
+      } else {
+        const res = await createLeaderboardCycle(payload)
+        const created = res.data
+        setName("")
+        setActivateNow(false)
+        setShowCreate(false)
+        await loadData(created?.id)
+        setFlash(`Đã tạo chu kỳ "${created?.name ?? trimmed}".`)
+      }
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Không thể tạo chu kỳ bảng xếp hạng mới.",
+        err instanceof ApiError
+          ? err.message
+          : editingCycleId
+            ? "Không thể cập nhật chu kỳ bảng xếp hạng."
+            : "Không thể tạo chu kỳ bảng xếp hạng mới.",
       )
     } finally {
       setCreating(false)
@@ -269,10 +314,23 @@ export default function LeaderboardConfig() {
       {liveMode ? (
         <>
           {showCreate && (
-            <form onSubmit={handleCreate} className="card flex flex-col gap-4 p-5 md:p-6">
-              <h2 className="text-base font-bold text-ink">Tạo chu kỳ bảng xếp hạng mới</h2>
+            <form noValidate onSubmit={handleSaveCycle} className="card flex flex-col gap-4 p-5 md:p-6">
+              {error && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-bad/25 bg-bad/5 px-4 py-2.5 text-[13px] font-semibold text-bad"
+                >
+                  {error}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-ink">
+                  {editingCycleId ? "Chỉnh sửa chu kỳ bảng xếp hạng" : "Tạo chu kỳ bảng xếp hạng mới"}
+                </h2>
+                <FormRequiredLegend />
+              </div>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Field label="Tên chu kỳ">
+                <Field label="Tên chu kỳ" required>
                   <input
                     className="input"
                     type="text"
@@ -282,7 +340,7 @@ export default function LeaderboardConfig() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </Field>
-                <Field label="Loại chu kỳ">
+                <Field label="Loại chu kỳ" required>
                   <select
                     className="input"
                     value={periodType}
@@ -297,7 +355,7 @@ export default function LeaderboardConfig() {
                     <option value="Quarterly">Theo quý (Quarterly)</option>
                   </select>
                 </Field>
-                <Field label="Từ ngày">
+                <Field label="Từ ngày" required>
                   <input
                     className="input"
                     type="date"
@@ -305,7 +363,7 @@ export default function LeaderboardConfig() {
                     onChange={(e) => setStartsAt(e.target.value)}
                   />
                 </Field>
-                <Field label="Đến ngày">
+                <Field label="Đến ngày" required>
                   <input
                     className="input"
                     type="date"
@@ -316,7 +374,7 @@ export default function LeaderboardConfig() {
               </div>
 
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Thưởng Top 1 (điểm)">
+                <Field label="Thưởng Top 1 (điểm)" required>
                   <input
                     className="input tabular-nums"
                     type="number"
@@ -325,7 +383,7 @@ export default function LeaderboardConfig() {
                     onChange={(e) => setTop1Bonus(Number(e.target.value))}
                   />
                 </Field>
-                <Field label="Thưởng Top 2 (điểm)">
+                <Field label="Thưởng Top 2 (điểm)" required>
                   <input
                     className="input tabular-nums"
                     type="number"
@@ -334,7 +392,7 @@ export default function LeaderboardConfig() {
                     onChange={(e) => setTop2Bonus(Number(e.target.value))}
                   />
                 </Field>
-                <Field label="Thưởng Top 3 (điểm)">
+                <Field label="Thưởng Top 3 (điểm)" required>
                   <input
                     className="input tabular-nums"
                     type="number"
@@ -357,12 +415,15 @@ export default function LeaderboardConfig() {
 
               <div className="flex flex-wrap gap-3">
                 <button type="submit" disabled={creating} className="btn-primary h-10 px-5">
-                  {creating ? "Đang tạo..." : "Lưu chu kỳ mới"}
+                  {creating ? "Đang lưu..." : editingCycleId ? "Lưu cập nhật" : "Lưu chu kỳ mới"}
                 </button>
                 <button
                   type="button"
                   disabled={creating}
-                  onClick={() => setShowCreate(false)}
+                  onClick={() => {
+                    setShowCreate(false)
+                    setEditingCycleId(null)
+                  }}
                   className="btn-ghost h-10 px-4"
                 >
                   Huỷ
@@ -444,6 +505,16 @@ export default function LeaderboardConfig() {
                         >
                           {isSelected ? "Đang xem BXH" : "Xem BXH"}
                         </button>
+                        {!isFinalized && c.status !== "Cancelled" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => openEditCycle(c)}
+                            className="btn-ghost h-8 px-3 text-xs text-ink"
+                          >
+                            Sửa
+                          </button>
+                        )}
                         {!isFinalized &&
                           (confirmFinalizeId === c.id ? (
                             <div className="flex items-center gap-1.5">
@@ -587,7 +658,6 @@ export default function LeaderboardConfig() {
                         pageSize={boardPageSize}
                         totalCount={filteredItems.length}
                         onPageChange={setBoardPage}
-                        onPageSizeChange={setBoardPageSize}
                         itemLabel="tài khoản"
                       />
                     </>
@@ -689,7 +759,6 @@ export default function LeaderboardConfig() {
                     pageSize={boardPageSize}
                     totalCount={filteredOffline.length}
                     onPageChange={setBoardPage}
-                    onPageSizeChange={setBoardPageSize}
                     itemLabel="tài khoản"
                   />
                 </>

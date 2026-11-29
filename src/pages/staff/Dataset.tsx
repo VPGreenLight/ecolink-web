@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react"
-import { PageHead, Stat, Status, Table, Td } from "@/components/Portal"
+import { PageHead, RequiredMark, Stat, Status, Table, Td } from "@/components/Portal"
 import { DATASET, fmtInt } from "@/data/ops"
-import { getAccessToken } from "@/lib/session"
+import { ApiError } from "@/lib/api"
+import { initApiState } from "@/lib/hydration"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 import {
   createAiDatasetVersion,
   downloadDatasetVersionZip,
@@ -41,9 +43,31 @@ function buildFallbackDashboard(): AiDatasetDashboardDto {
   }
 }
 
+function buildEmptyDashboard(): AiDatasetDashboardDto {
+  return {
+    summary: {
+      totalPoolItems: 0,
+      verifiedLabeledCount: 0,
+      unlabeledCount: 0,
+      excludedCount: 0,
+      stickyTrainCount: 0,
+      stickyValidationCount: 0,
+      stickyTestCount: 0,
+      imbalanceRatio: 0,
+      isBalanced: true,
+      weakestCategory: null,
+      empiricalAccuracyPercent: 0,
+    },
+    byCategory: [],
+    versions: [],
+  }
+}
+
 /** S-03 Cập nhật tập dữ liệu kiểm chứng & đóng gói Sticky Stratified Split 70/20/10. */
 export default function Dataset() {
-  const [dashboard, setDashboard] = useState<AiDatasetDashboardDto>(buildFallbackDashboard)
+  const [dashboard, setDashboard] = useState<AiDatasetDashboardDto>(() =>
+    initApiState(buildEmptyDashboard(), buildFallbackDashboard()),
+  )
   const [liveConnected, setLiveConnected] = useState(false)
 
   const [versionCode, setVersionCode] = useState("v1.0.0")
@@ -53,10 +77,11 @@ export default function Dataset() {
   const [creating, setCreating] = useState(false)
   const [exportingId, setExportingId] = useState<string | null>(null)
   const [flash, setFlash] = useState("")
+  const [errMsg, setErrMsg] = useState("")
 
   const loadDashboard = async () => {
     const token = getAccessToken()
-    if (!token) return
+    if (!token && !hasLiveBackendAuth()) return
     try {
       const res = await fetchAiDatasetDashboard()
       if (res.success && res.data) {
@@ -65,8 +90,14 @@ export default function Dataset() {
         const nextMinor = (res.data.versions?.length ?? 0) + 1
         setVersionCode(`v1.${nextMinor}.0`)
       }
-    } catch {
-      // Fallback êm khi offline hoặc thiếu quyền CURATE_DATASET
+    } catch (err) {
+      if (hasLiveBackendAuth()) {
+        setErrMsg(
+          err instanceof ApiError
+            ? err.message
+            : "Không tải được dữ liệu Dashboard AI Dataset.",
+        )
+      }
     }
   }
 
@@ -76,17 +107,29 @@ export default function Dataset() {
 
   const handleCreateVersion = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!versionCode.trim() || !versionName.trim()) {
-      setFlash("Vui lòng nhập mã phiên bản (SemVer vX.Y.Z) và tên mô tả.")
+    setErrMsg("")
+    setFlash("")
+    const cleanCode = versionCode.trim()
+    const cleanName = versionName.trim()
+    const cleanDesc = description.trim()
+    if (!/^v?\d+\.\d+\.\d+$/i.test(cleanCode)) {
+      setErrMsg("Mã phiên bản phải theo chuẩn SemVer (ví dụ: v1.0.0).")
+      return
+    }
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setErrMsg("Tên phiên bản phải từ 2 đến 100 ký tự.")
+      return
+    }
+    if (cleanDesc.length > 500) {
+      setErrMsg("Ghi chú phát hành không được vượt quá 500 ký tự.")
       return
     }
     setCreating(true)
-    setFlash("")
     try {
       const res = await createAiDatasetVersion({
-        versionCode: versionCode.trim(),
-        versionName: versionName.trim(),
-        description: description.trim() || undefined,
+        versionCode: cleanCode,
+        versionName: cleanName,
+        description: cleanDesc || undefined,
         trainRatio: 70,
         valRatio: 20,
         testRatio: 10,
@@ -96,7 +139,7 @@ export default function Dataset() {
       setFlash((res.message || "Đã đóng gói phiên bản Dataset mới.") + warn)
       await loadDashboard()
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Không thể đóng gói phiên bản Dataset.")
+      setErrMsg(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể đóng gói phiên bản Dataset.")
     } finally {
       setCreating(false)
     }
@@ -105,6 +148,7 @@ export default function Dataset() {
   const handleDownloadZip = async (versionId: string, format: "yolo" | "imagefolder") => {
     setExportingId(`${versionId}-${format}`)
     setFlash("")
+    setErrMsg("")
     try {
       const { blob, fileName, sampleCount } = await downloadDatasetVersionZip(versionId, format)
       const url = URL.createObjectURL(blob)
@@ -117,7 +161,7 @@ export default function Dataset() {
       URL.revokeObjectURL(url)
       setFlash(`Đã tải xuống ${fileName} (${sampleCount} ảnh chuẩn hóa).`)
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Xuất tệp .zip thất bại.")
+      setErrMsg(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Xuất tệp .zip thất bại.")
     } finally {
       setExportingId(null)
     }
@@ -163,6 +207,34 @@ export default function Dataset() {
         </div>
       )}
 
+      <ul className="flex flex-col gap-3 md:hidden">
+        {[...byCategory]
+          .sort((a, b) => a.accuracyPercent - b.accuracyPercent || a.totalVerified - b.totalVerified)
+          .map((c) => (
+            <li key={c.categoryCode} className="card flex flex-col gap-2 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-bold text-ink">{c.categoryName}</span>
+                <span className="text-sm font-bold tabular-nums text-ink">{c.accuracyPercent}%</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted tabular-nums">
+                <span>Đã chuẩn hóa: {fmtInt(c.totalVerified)}</span>
+                <span>
+                  {c.trainCount}/{c.valCount}/{c.testCount}
+                  {c.unassignedCount > 0 ? ` (+${c.unassignedCount})` : ""}
+                </span>
+              </div>
+              <div className="text-xs font-semibold">
+                {c.needsMoreSamples || c.accuracyPercent < 90 ? (
+                  <span className="text-brand">Cần ưu tiên thu thập</span>
+                ) : (
+                  <span className="text-muted">Đạt</span>
+                )}
+              </div>
+            </li>
+          ))}
+      </ul>
+
+      <div className="hidden md:block">
       <Table head={["Lớp vật liệu", "Đã chuẩn hóa", "Train / Val / Test", "Độ chính xác", "Trạng thái"]}>
         {[...byCategory]
           .sort((a, b) => a.accuracyPercent - b.accuracyPercent || a.totalVerified - b.totalVerified)
@@ -185,8 +257,9 @@ export default function Dataset() {
             </tr>
           ))}
       </Table>
+      </div>
 
-      <form onSubmit={handleCreateVersion} className="card flex flex-col gap-4 p-5">
+      <form noValidate onSubmit={handleCreateVersion} className="card flex flex-col gap-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-ink">
@@ -209,7 +282,10 @@ export default function Dataset() {
 
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink">
-            Mã phiên bản (SemVer)
+            <span>
+              Mã phiên bản (SemVer)
+              <RequiredMark />
+            </span>
             <input
               className="input font-mono"
               value={versionCode}
@@ -218,7 +294,10 @@ export default function Dataset() {
             />
           </label>
           <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink">
-            Tên phiên bản
+            <span>
+              Tên phiên bản
+              <RequiredMark />
+            </span>
             <input
               className="input"
               value={versionName}
@@ -237,6 +316,15 @@ export default function Dataset() {
           </label>
         </div>
 
+        {errMsg && (
+          <p
+            role="alert"
+            className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-xs font-medium text-warn"
+          >
+            {errMsg}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-4">
           <button
             type="submit"
@@ -254,6 +342,46 @@ export default function Dataset() {
       </form>
 
       {versions.length > 0 && (
+        <>
+        <ul className="flex flex-col gap-3 md:hidden">
+          {versions.map((v) => (
+            <li key={v.id} className="card flex flex-col gap-2.5 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-mono text-xs font-bold text-ink">{v.versionCode}</span>
+                  <p className="text-sm font-semibold text-ink">{v.versionName}</p>
+                </div>
+                <Status tone={v.status === "SyncedToAi" ? "ok" : "wait"}>
+                  {v.status === "SyncedToAi" ? "Đã sync AI" : v.status}
+                </Status>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted tabular-nums">
+                <span>Tổng: {fmtInt(v.totalSamples)}</span>
+                <span>Split: {v.trainCount}/{v.valCount}/{v.testCount}</span>
+                <span>Lệch: {v.imbalanceRatio}x {v.isBalanced ? "(Cân bằng)" : "(Lệch)"}</span>
+              </div>
+              <div className="flex flex-wrap gap-2 border-t border-line-soft pt-2.5">
+                <button
+                  type="button"
+                  disabled={exportingId === `${v.id}-yolo`}
+                  onClick={() => void handleDownloadZip(v.id, "yolo")}
+                  className="btn-outline min-h-9 px-3 text-xs"
+                >
+                  YOLO (.zip)
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingId === `${v.id}-imagefolder`}
+                  onClick={() => void handleDownloadZip(v.id, "imagefolder")}
+                  className="btn-outline min-h-9 px-3 text-xs"
+                >
+                  ImageFolder
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden md:block">
         <Table head={["Phiên bản", "Tổng mẫu", "Train/Val/Test", "Lệch lớp", "Trạng thái", "Xuất gói (.zip)"]}>
           {versions.map((v) => (
             <tr key={v.id}>
@@ -296,6 +424,8 @@ export default function Dataset() {
             </tr>
           ))}
         </Table>
+        </div>
+        </>
       )}
     </div>
   )

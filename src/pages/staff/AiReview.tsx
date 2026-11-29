@@ -1,19 +1,43 @@
 import { useEffect, useState } from "react"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
-import { PageHead, Status } from "@/components/Portal"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
+import { PageHead, RequiredMark, Status } from "@/components/Portal"
 import { AI_CASES } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
-import { AI_CLASS_OPTIONS, getCategoryMeta } from "@/lib/wasteScanApi"
-import { getAccessToken } from "@/lib/session"
+import { ApiError } from "@/lib/api"
+import { initApiLoading, initApiState, isSsrSmokeTest } from "@/lib/hydration"
+import { AI_CLASS_OPTIONS, fetchWasteCategories, getCategoryMeta, type DetectedWasteObjectDto } from "@/lib/wasteScanApi"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 import {
   assignGroundTruthLabel,
   batchAssignAiLabels,
   fetchAiLabelingQueue,
+  fetchStaffAiFeedbackDetail,
   fetchStaffAiFeedbackQueue,
   reviewStaffAiFeedback,
   type AiDatasetItemDto,
+  type StaffAiFeedbackDetailDto,
   type StaffAiFeedbackSummaryDto,
 } from "@/lib/aiCurationApi"
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function formatNormalizedYoloFromDetected(
+  obj: DetectedWasteObjectDto,
+  imgW: number,
+  imgH: number,
+): string | null {
+  if (!Array.isArray(obj.bbox) || obj.bbox.length < 4 || imgW <= 0 || imgH <= 0) return null
+  const [x1, y1, x2, y2] = obj.bbox
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return null
+  const isAlreadyNorm = x2 <= 1 && y2 <= 1 && x1 >= 0 && y1 >= 0 && x2 > x1 && y2 > y1
+  const xc = isAlreadyNorm ? (x1 + x2) / 2 : (x1 + x2) / 2 / imgW
+  const yc = isAlreadyNorm ? (y1 + y2) / 2 : (y1 + y2) / 2 / imgH
+  const w = isAlreadyNorm ? x2 - x1 : (x2 - x1) / imgW
+  const h = isAlreadyNorm ? y2 - y1 : (y2 - y1) / imgH
+  if (w <= 0 || h <= 0) return null
+  const clamp = (v: number) => Math.min(1, Math.max(0.0001, Number(v.toFixed(4))))
+  return `${clamp(xc)} ${clamp(yc)} ${clamp(w)} ${clamp(h)}`
+}
 
 type TabMode = "feedback" | "labeling"
 type FeedbackFilter = "All" | "Pending" | "Reviewed" | "Rejected"
@@ -46,16 +70,26 @@ export default function AiReview() {
   const [tab, setTab] = useState<TabMode>("feedback")
   const [liveConnected, setLiveConnected] = useState(false)
 
-  // S-01 State (Khởi tạo từ dữ liệu tĩnh an toàn cho SSR, tự đồng bộ API thật trong useEffect)
-  const [feedbacks, setFeedbacks] = useState<StaffAiFeedbackSummaryDto[]>(buildFallbackFeedbacks)
-  const [counts, setCounts] = useState({ pending: 3, reviewed: 2, rejected: 0 })
+  // S-01 State (Khởi tạo rỗng + loading trên trình duyệt để tránh nháy dữ liệu giả, giữ seed cho SSR test)
+  const [feedbacks, setFeedbacks] = useState<StaffAiFeedbackSummaryDto[]>(() =>
+    initApiState([], buildFallbackFeedbacks()),
+  )
+  const [counts, setCounts] = useState(() =>
+    initApiState({ pending: 0, reviewed: 0, rejected: 0 }, { pending: 3, reviewed: 2, rejected: 0 }),
+  )
+  const [loadingFeedbacks, setLoadingFeedbacks] = useState(() => initApiLoading(true))
   const [statusFilter, setStatusFilter] = useState<FeedbackFilter>("All")
-  const [selectedFbId, setSelectedFbId] = useState<string>(AI_CASES[0].id)
+  const [selectedFbId, setSelectedFbId] = useState<string>(() =>
+    initApiState("", AI_CASES[0].id),
+  )
   const [verifiedLabel, setVerifiedLabel] = useState<string>("plastic")
   const [reviewNote, setReviewNote] = useState<string>("")
   const [yoloBoxText, setYoloBoxText] = useState<string>("")
+  const [fbDetail, setFbDetail] = useState<StaffAiFeedbackDetailDto | null>(null)
+  const [loadingDetail, setLoadingDetail] = useState(false)
   const [savingFb, setSavingFb] = useState(false)
   const [flashFb, setFlashFb] = useState<string>("")
+  const [errFb, setErrFb] = useState<string>("")
 
   // S-02 State
   const [labelItems, setLabelItems] = useState<AiDatasetItemDto[]>([])
@@ -67,16 +101,20 @@ export default function AiReview() {
   const [batchLabel, setBatchLabel] = useState<string>("plastic")
   const [savingLabel, setSavingLabel] = useState(false)
   const [flashLabel, setFlashLabel] = useState<string>("")
+  const [errLabel, setErrLabel] = useState<string>("")
+  const [categoryOptions, setCategoryOptions] = useState<
+    readonly { code: string; label: string }[]
+  >(AI_CLASS_OPTIONS)
 
   // Search & Pagination state
   const [fbSearch, setFbSearch] = useState("")
   const debouncedFbSearch = useDebouncedValue(fbSearch, 250)
   const [fbPage, setFbPage] = useState(1)
-  const [fbPageSize, setFbPageSize] = useState(8)
+  const fbPageSize = FIXED_PAGE_SIZE
   const [labelSearch, setLabelSearch] = useState("")
   const debouncedLabelSearch = useDebouncedValue(labelSearch, 250)
   const [labelPage, setLabelPage] = useState(1)
-  const [labelPageSize, setLabelPageSize] = useState(8)
+  const labelPageSize = FIXED_PAGE_SIZE
 
   const fbKeyword = debouncedFbSearch.trim().toLowerCase()
   const filteredFeedbacks = feedbacks.filter((c) => {
@@ -105,8 +143,13 @@ export default function AiReview() {
     labelItems.find((i) => i.id === selectedItemId) ?? filteredLabelItems[0] ?? labelItems[0] ?? null
 
   const loadFeedbackQueue = async (filter: FeedbackFilter = statusFilter) => {
+    const liveAuth = hasLiveBackendAuth()
     const token = getAccessToken()
-    if (!token) return
+    if (!token && !liveAuth) {
+      setLoadingFeedbacks(false)
+      return
+    }
+    setLoadingFeedbacks(true)
     try {
       const res = await fetchStaffAiFeedbackQueue({
         status: filter === "All" ? undefined : filter,
@@ -127,14 +170,19 @@ export default function AiReview() {
           setVerifiedLabel(first.adminVerifiedLabel || first.userReportedLabel || "plastic")
         }
       }
-    } catch {
-      // Giữ nguyên dữ liệu dự phòng khi chưa đủ quyền hoặc backend offline
+    } catch (err) {
+      if (liveAuth) {
+        setErrFb(err instanceof ApiError ? err.message : "Không tải được hàng đợi phản hồi AI.")
+      }
+    } finally {
+      setLoadingFeedbacks(false)
     }
   }
 
   const loadLabelQueue = async (filter: LabelingFilter = labelFilter) => {
+    const liveAuth = hasLiveBackendAuth()
     const token = getAccessToken()
-    if (!token) return
+    if (!token && !liveAuth) return
     try {
       const res = await fetchAiLabelingQueue({
         status:
@@ -152,21 +200,78 @@ export default function AiReview() {
           setSingleGtLabel(first.groundTruthLabel || first.predictedLabel || "plastic")
         }
       }
-    } catch {
-      // Fallback êm
+    } catch (err) {
+      if (liveAuth) {
+        setErrLabel(err instanceof ApiError ? err.message : "Không tải được hàng đợi gán nhãn.")
+      }
     }
   }
 
   useEffect(() => {
     void loadFeedbackQueue("All")
     void loadLabelQueue("Unlabeled")
+    if (isSsrSmokeTest()) return
+    let active = true
+    fetchWasteCategories({ includeNonRecyclable: true })
+      .then((cats) => {
+        if (!active || cats.length === 0) return
+        const activeOpts = cats
+          .filter((c) => (c.status ?? "Active") === "Active")
+          .map((c) => ({
+            code: c.code,
+            label: `${c.name} (${c.code})`,
+          }))
+        if (activeOpts.length > 0) {
+          setCategoryOptions(activeOpts)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
   }, [])
+
+  useEffect(() => {
+    if (isSsrSmokeTest() || tab !== "feedback") return
+    if (!UUID_REGEX.test(selectedFbId) || (!liveConnected && !hasLiveBackendAuth())) {
+      setFbDetail(null)
+      return
+    }
+    let active = true
+    setLoadingDetail(true)
+    setFbDetail(null)
+    void fetchStaffAiFeedbackDetail(selectedFbId)
+      .then((res) => {
+        if (!active || !res.success || !res.data) return
+        setFbDetail(res.data)
+        if (res.data.adminVerifiedLabel || res.data.userReportedLabel) {
+          setVerifiedLabel(res.data.adminVerifiedLabel || res.data.userReportedLabel)
+        }
+        if (res.data.reviewNote) {
+          setReviewNote(res.data.reviewNote)
+        }
+        if (res.data.existingYoloAnnotations?.length > 0) {
+          const box = res.data.existingYoloAnnotations[0]
+          setYoloBoxText(`${box.xCenter} ${box.yCenter} ${box.width} ${box.height}`)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingDetail(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [selectedFbId, tab, liveConnected])
 
   const chooseFeedback = (fb: StaffAiFeedbackSummaryDto) => {
     setSelectedFbId(fb.id)
     setVerifiedLabel(fb.adminVerifiedLabel || fb.userReportedLabel || "plastic")
     setReviewNote(fb.reviewNote ?? "")
+    setYoloBoxText("")
+    setFbDetail(null)
     setFlashFb("")
+    setErrFb("")
   }
 
   const parseOptionalYoloBox = (categoryCode: string) => {
@@ -187,16 +292,23 @@ export default function AiReview() {
     decision: "ApproveAndLabel" | "ApproveToQueue" | "Reject",
   ) => {
     if (!currentFb) return
+    setErrFb("")
+    setFlashFb("")
     if (decision === "ApproveAndLabel" && !verifiedLabel.trim()) {
-      setFlashFb("Cần chọn nhãn chuẩn trước khi xác nhận.")
+      setErrFb("Cần chọn nhãn chuẩn trước khi xác nhận.")
       return
     }
     if (decision === "Reject" && reviewNote.trim().length < 5) {
-      setFlashFb("Khi bác bỏ ảnh (Reject), vui lòng nhập lý do tối thiểu 5 ký tự (BR-CLS-06).")
+      setErrFb("Khi bác bỏ ảnh (Reject), vui lòng nhập lý do tối thiểu 5 ký tự (BR-CLS-06).")
+      return
+    }
+    if (reviewNote.trim().length > 500) {
+      setErrFb("Nhận xét thẩm định không được vượt quá 500 ký tự.")
       return
     }
 
-    if (!liveConnected || !getAccessToken()) {
+    const liveAuth = hasLiveBackendAuth()
+    if (!liveAuth && (!liveConnected || !getAccessToken())) {
       setFeedbacks((prev) =>
         prev.map((item) =>
           item.id === currentFb.id
@@ -214,7 +326,6 @@ export default function AiReview() {
     }
 
     setSavingFb(true)
-    setFlashFb("")
     try {
       const yoloAnnotations =
         decision === "ApproveAndLabel" ? parseOptionalYoloBox(verifiedLabel) : undefined
@@ -229,7 +340,7 @@ export default function AiReview() {
       setFlashFb(res.message || "Đã cập nhật thẩm định thành công (MSG-CLS-07).")
       await Promise.all([loadFeedbackQueue(statusFilter), loadLabelQueue(labelFilter)])
     } catch (err) {
-      setFlashFb(err instanceof Error ? err.message : "Không thể cập nhật thẩm định.")
+      setErrFb(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể cập nhật thẩm định.")
     } finally {
       setSavingFb(false)
     }
@@ -237,8 +348,17 @@ export default function AiReview() {
 
   const handleSingleAssign = async (exclude: boolean) => {
     if (!currentItem) return
-    setSavingLabel(true)
+    setErrLabel("")
     setFlashLabel("")
+    if (!exclude && !singleGtLabel.trim()) {
+      setErrLabel("Vui lòng chọn nhãn Ground-Truth chuẩn.")
+      return
+    }
+    if (singleQualityNote.trim().length > 500) {
+      setErrLabel("Ghi chú chất lượng ảnh không được vượt quá 500 ký tự.")
+      return
+    }
+    setSavingLabel(true)
     try {
       const yoloAnnotations = !exclude ? parseOptionalYoloBox(singleGtLabel) : undefined
       const res = await assignGroundTruthLabel(currentItem.id, {
@@ -250,19 +370,28 @@ export default function AiReview() {
       setFlashLabel(res.message || "Đã lưu nhãn chuẩn Ground-Truth (MSG-CLS-07).")
       await loadLabelQueue(labelFilter)
     } catch (err) {
-      setFlashLabel(err instanceof Error ? err.message : "Lỗi gán nhãn Ground-Truth.")
+      setErrLabel(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Lỗi gán nhãn Ground-Truth.")
     } finally {
       setSavingLabel(false)
     }
   }
 
   const handleBatchAssign = async () => {
+    setErrLabel("")
+    setFlashLabel("")
     if (batchIds.length === 0) {
-      setFlashLabel("Hãy tích chọn ít nhất 1 ảnh trong hàng đợi để gán hàng loạt.")
+      setErrLabel("Hãy tích chọn ít nhất 1 ảnh trong hàng đợi để gán hàng loạt.")
+      return
+    }
+    if (!batchLabel.trim()) {
+      setErrLabel("Vui lòng chọn nhãn Ground-Truth hàng loạt.")
+      return
+    }
+    if (singleQualityNote.trim().length > 500) {
+      setErrLabel("Ghi chú chất lượng ảnh không được vượt quá 500 ký tự.")
       return
     }
     setSavingLabel(true)
-    setFlashLabel("")
     try {
       const res = await batchAssignAiLabels({
         itemIds: batchIds,
@@ -273,7 +402,7 @@ export default function AiReview() {
       setBatchIds([])
       await loadLabelQueue(labelFilter)
     } catch (err) {
-      setFlashLabel(err instanceof Error ? err.message : "Lỗi gán nhãn hàng loạt.")
+      setErrLabel(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Lỗi gán nhãn hàng loạt.")
     } finally {
       setSavingLabel(false)
     }
@@ -297,7 +426,10 @@ export default function AiReview() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setTab("feedback")}
+            onClick={() => {
+              setTab("feedback")
+              setYoloBoxText("")
+            }}
             className={`rounded-lg px-4 py-2 text-[13px] font-semibold transition-colors ${
               tab === "feedback"
                 ? "bg-brand text-white"
@@ -308,7 +440,10 @@ export default function AiReview() {
           </button>
           <button
             type="button"
-            onClick={() => setTab("labeling")}
+            onClick={() => {
+              setTab("labeling")
+              setYoloBoxText("")
+            }}
             className={`rounded-lg px-4 py-2 text-[13px] font-semibold transition-colors ${
               tab === "labeling"
                 ? "bg-brand text-white"
@@ -327,7 +462,14 @@ export default function AiReview() {
       {tab === "feedback" ? (
         <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
           {currentFb ? (
-            <div className="card flex flex-col gap-4 p-5">
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault()
+                void handleReviewDecision("ApproveAndLabel")
+              }}
+              className="card flex flex-col gap-4 p-5"
+            >
               <figure className="overflow-hidden rounded-xl border border-line bg-surface-2">
                 <img
                   src={currentFb.imageUrl || "/assets/scanner/b7b43.png"}
@@ -344,6 +486,46 @@ export default function AiReview() {
                   </span>
                 </figcaption>
               </figure>
+
+              {loadingDetail ? (
+                <p className="text-xs text-muted">Đang tải chi tiết snapshot vật thể &amp; khung YOLO...</p>
+              ) : fbDetail && fbDetail.detectedObjectsSnapshot?.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line-soft bg-surface-2 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-ink">Khung AI đã nhận diện:</span>
+                    {fbDetail.detectedObjectsSnapshot.map((obj, idx) => (
+                      <span
+                        key={`${obj.id}-${idx}`}
+                        className="rounded-full bg-white px-2.5 py-0.5 font-medium text-body ring-1 ring-line"
+                      >
+                        #{idx + 1} {obj.displayName || obj.label} ({Math.round(obj.confidence * 100)}%)
+                      </span>
+                    ))}
+                  </div>
+                  {(() => {
+                    const primary =
+                      fbDetail.detectedObjectsSnapshot.find((o) => o.isPrimary) ??
+                      fbDetail.detectedObjectsSnapshot[0]
+                    const norm = primary
+                      ? formatNormalizedYoloFromDetected(
+                          primary,
+                          fbDetail.imageWidth,
+                          fbDetail.imageHeight,
+                        )
+                      : null
+                    if (!norm) return null
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setYoloBoxText(norm)}
+                        className="font-semibold text-brand-deep hover:underline"
+                      >
+                        Nạp tọa độ khung AI gốc
+                      </button>
+                    )
+                  })()}
+                </div>
+              ) : null}
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="rounded-lg border border-line bg-surface-2 px-4 py-3">
@@ -364,7 +546,10 @@ export default function AiReview() {
                 </div>
 
                 <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-                  Nhãn chuẩn xác nhận (MasterWasteCategory)
+                  <span>
+                    Nhãn chuẩn xác nhận (MasterWasteCategory)
+                    <RequiredMark />
+                  </span>
                   <select
                     className="input"
                     value={verifiedLabel}
@@ -374,7 +559,7 @@ export default function AiReview() {
                     }}
                   >
                     <option value="">Chọn nhãn chuẩn</option>
-                    {AI_CLASS_OPTIONS.map((opt) => (
+                    {categoryOptions.map((opt) => (
                       <option key={opt.code} value={opt.code}>
                         {opt.label}
                       </option>
@@ -407,9 +592,8 @@ export default function AiReview() {
 
               <div className="flex flex-wrap items-center gap-3 border-t border-line-soft pt-4">
                 <button
-                  type="button"
+                  type="submit"
                   disabled={savingFb || currentFb.status !== "Pending"}
-                  onClick={() => void handleReviewDecision("ApproveAndLabel")}
                   className="btn-primary h-10 px-5 text-[13px] disabled:opacity-50"
                 >
                   Duyệt &amp; Đưa vào Dataset (1 chạm)
@@ -432,11 +616,23 @@ export default function AiReview() {
                 </button>
               </div>
 
+              {errFb && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-[13px] font-medium text-warn"
+                >
+                  {errFb}
+                </p>
+              )}
               {flashFb && (
                 <p role="status" className="text-[13px] font-semibold text-brand">
                   {flashFb}
                 </p>
               )}
+            </form>
+          ) : loadingFeedbacks ? (
+            <div className="card p-6 text-sm text-muted">
+              Đang tải hàng đợi phản hồi AI...
             </div>
           ) : (
             <div className="card p-6 text-sm text-muted">
@@ -539,15 +735,20 @@ export default function AiReview() {
               pageSize={fbPageSize}
               totalCount={filteredFeedbacks.length}
               onPageChange={setFbPage}
-              onPageSizeChange={setFbPageSize}
-              pageSizeOptions={[8, 15, 30]}
               itemLabel="báo cáo"
             />
           </aside>
         </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[1fr_380px]">
-          <div className="card flex flex-col gap-4 p-5">
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              void handleSingleAssign(false)
+            }}
+            className="card flex flex-col gap-4 p-5"
+          >
             {currentItem ? (
               <>
                 <figure className="overflow-hidden rounded-xl border border-line bg-surface-2">
@@ -574,7 +775,7 @@ export default function AiReview() {
                       value={singleGtLabel}
                       onChange={(e) => setSingleGtLabel(e.target.value)}
                     >
-                      {AI_CLASS_OPTIONS.map((opt) => (
+                      {categoryOptions.map((opt) => (
                         <option key={opt.code} value={opt.code}>
                           {opt.label}
                         </option>
@@ -604,9 +805,8 @@ export default function AiReview() {
 
                 <div className="flex flex-wrap items-center gap-3 border-t border-line-soft pt-3">
                   <button
-                    type="button"
+                    type="submit"
                     disabled={savingLabel}
-                    onClick={() => void handleSingleAssign(false)}
                     className="btn-primary h-10 px-5 text-[13px] disabled:opacity-50"
                   >
                     Xác nhận nhãn chuẩn (S-02)
@@ -637,7 +837,7 @@ export default function AiReview() {
                   value={batchLabel}
                   onChange={(e) => setBatchLabel(e.target.value)}
                 >
-                  {AI_CLASS_OPTIONS.map((opt) => (
+                  {categoryOptions.map((opt) => (
                     <option key={opt.code} value={opt.code}>
                       {opt.label}
                     </option>
@@ -645,20 +845,28 @@ export default function AiReview() {
                 </select>
                 <button
                   type="button"
-                  disabled={savingLabel || batchIds.length === 0}
+                  disabled={savingLabel}
                   onClick={() => void handleBatchAssign()}
                   className="btn-outline h-10 px-4 text-[13px] disabled:opacity-50"
                 >
                   Gán hàng loạt ngay
                 </button>
               </div>
+              {errLabel && (
+                <p
+                  role="alert"
+                  className="mt-2.5 rounded-xl border border-warn/35 bg-warn/10 px-3.5 py-2 text-xs font-medium text-warn"
+                >
+                  {errLabel}
+                </p>
+              )}
               {flashLabel && (
                 <p role="status" className="mt-2 text-xs font-semibold text-brand">
                   {flashLabel}
                 </p>
               )}
             </div>
-          </div>
+          </form>
 
           <aside className="flex flex-col gap-3">
             <input
@@ -730,6 +938,12 @@ export default function AiReview() {
                       setSingleGtLabel(
                         item.groundTruthLabel || item.predictedLabel || "plastic",
                       )
+                      const firstBox = item.yoloAnnotations?.[0]
+                      setYoloBoxText(
+                        firstBox
+                          ? `${firstBox.xCenter} ${firstBox.yCenter} ${firstBox.width} ${firstBox.height}`
+                          : "",
+                      )
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
@@ -763,8 +977,6 @@ export default function AiReview() {
               pageSize={labelPageSize}
               totalCount={filteredLabelItems.length}
               onPageChange={setLabelPage}
-              onPageSizeChange={setLabelPageSize}
-              pageSizeOptions={[8, 15, 30]}
               itemLabel="ảnh"
             />
           </aside>

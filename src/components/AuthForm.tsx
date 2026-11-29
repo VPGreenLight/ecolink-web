@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { ROLE_HOME, type Role } from "@/lib/session"
+import { ROLE_HOME, getSession, type Role } from "@/lib/session"
 import { isAuthPopup } from "@/lib/popupAuth"
 import {
   SEEDED_DEMO_ACCOUNTS,
@@ -17,7 +17,6 @@ type Mode = "login" | "register"
 const COPY = {
   login: {
     title: "Đăng nhập",
-    body: "Đăng nhập để quản lý lịch thu gom và theo dõi đóng góp xanh của bạn.",
     submit: "Đăng nhập",
     switchText: "Chưa có tài khoản?",
     switchLink: "Đăng ký miễn phí",
@@ -25,7 +24,6 @@ const COPY = {
   },
   register: {
     title: "Tạo tài khoản",
-    body: "Tham gia cộng đồng sống xanh và tích lũy giá trị từ rác tái chế.",
     submit: "Tạo tài khoản",
     switchText: "Đã có tài khoản?",
     switchLink: "Đăng nhập",
@@ -33,7 +31,13 @@ const COPY = {
   },
 } as const
 
-export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
+export default function AuthForm({
+  mode: initialMode,
+  onClose,
+}: {
+  mode: Mode
+  onClose?: () => void
+}) {
   const isPopup = isAuthPopup()
   const [mode, setMode] = useState<Mode>(initialMode)
   const copy = COPY[mode]
@@ -58,10 +62,28 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
     void preloadGoogleIdentity()
   }, [])
 
+  const dismissModal = () => {
+    onClose?.()
+  }
+
+  const handleClose = () => {
+    if (onClose) {
+      dismissModal()
+      return
+    }
+    if (isPopup && typeof window !== "undefined" && window.opener) {
+      window.close()
+      return
+    }
+    navigate("/")
+  }
+
   const finishAuthNavigation = (role: Role) => {
+    dismissModal()
     if (isPopup && typeof window !== "undefined" && window.opener) {
       try {
-        window.opener.postMessage({ type: "AUTH_SUCCESS", role }, "*")
+        const session = getSession()
+        window.opener.postMessage({ type: "AUTH_SUCCESS", role, session }, "*")
       } catch {
         // ignore cross-window errors
       }
@@ -75,7 +97,11 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
     setMode(next)
     setErr("")
     setShowGooglePrompt(false)
-    if (typeof window !== "undefined") {
+    if (
+      !onClose &&
+      typeof window !== "undefined" &&
+      (window.location.pathname === "/login" || window.location.pathname === "/register")
+    ) {
       window.history.replaceState(null, "", `/${next}${isPopup ? "?popup=1" : ""}`)
     }
   }
@@ -108,6 +134,10 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
       setErr("Họ và tên cần có ít nhất 2 ký tự.")
       return
     }
+    if (regFullName.trim().length > 100) {
+      setErr("Họ và tên không được vượt quá 100 ký tự.")
+      return
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(regEmail.trim())) {
       setErr("Email chưa đúng định dạng.")
       return
@@ -121,6 +151,10 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
     }
     if (regPassword.length < 8) {
       setErr("Mật khẩu cần tối thiểu 8 ký tự.")
+      return
+    }
+    if (regPassword.length > 100) {
+      setErr("Mật khẩu không được vượt quá 100 ký tự.")
       return
     }
 
@@ -193,70 +227,40 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[430px] flex-col">
-      {/* Nút thoát: đóng popup nếu mở cửa sổ riêng, hoặc quay về trang chủ */}
-      {isPopup ? (
-        <button
-          type="button"
-          onClick={() => window.close()}
-          className="group mb-5 inline-flex items-center gap-2 self-start text-sm font-semibold text-body transition-colors hover:text-brand-deep"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-            className="size-5 transition-transform duration-200 group-hover:-translate-x-0.5"
-          >
-            <path
-              d="M18 6 6 18M6 6l12 12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Đóng cửa sổ
-        </button>
-      ) : (
-        <Link
-          to="/"
-          aria-label="Về trang chủ"
-          className="group mb-5 inline-flex items-center gap-2.5 self-start text-sm font-semibold text-body transition-colors hover:text-brand-deep"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-            className="size-5 -translate-x-0 transition-transform duration-200 group-hover:-translate-x-1"
-          >
-            <path
-              d="M20 12H4m0 0 6.5-6.5M4 12l6.5 6.5"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          Về trang chủ
-        </Link>
-      )}
+    <div className="relative mx-auto flex w-full max-w-[420px] flex-col rounded-2xl border border-line bg-white p-6 shadow-[0_24px_60px_-15px_rgba(15,31,21,0.28)]">
+      <button
+        type="button"
+        onClick={handleClose}
+        aria-label="Đóng cửa sổ đăng nhập"
+        className="absolute top-3 right-3 grid size-11 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+      >
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="size-4.5">
+          <path
+            d="M18 6 6 18M6 6l12 12"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
 
-      {/* Khung viền (border): chỉ hiện khi người dùng mở hết màn hình ra (desktop lg), màn hình thu nhỏ thì không viền */}
-      <div className="rounded-none border-0 bg-transparent p-0 shadow-none lg:rounded-3xl lg:border lg:border-line lg:bg-white lg:p-8 lg:shadow-[0_4px_24px_rgba(15,31,21,0.05)]">
+      <div>
         <Link
           to="/"
+          onClick={dismissModal}
           aria-label="EcoLink - Trang chủ"
-          className="mx-auto mb-6 block w-fit"
+          className="mx-auto mb-5 block w-fit"
         >
-          <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-[66px] w-auto" />
+          <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-[54px] w-auto" />
         </Link>
 
         {/* Thanh tab Compact: Tạo tài khoản trước, Đăng nhập sau (khớp menu user ở ngoài) */}
-        <div className="mb-6 grid grid-cols-2 rounded-xl bg-surface-2 p-1 text-sm font-semibold">
+        <div className="mb-6 grid grid-cols-2 rounded-xl bg-surface-2 p-1 text-[15px] font-semibold sm:text-sm">
           <button
             type="button"
             onClick={() => switchMode("register")}
-            className={`rounded-lg py-2 transition-[background-color,color,box-shadow] duration-150 ${
+            className={`min-h-11 rounded-lg py-2.5 transition-[background-color,color,box-shadow] duration-150 ${
               mode === "register"
                 ? "bg-white text-ink shadow-xs"
                 : "text-muted hover:text-ink"
@@ -267,7 +271,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
           <button
             type="button"
             onClick={() => switchMode("login")}
-            className={`rounded-lg py-2 transition-[background-color,color,box-shadow] duration-150 ${
+            className={`min-h-11 rounded-lg py-2.5 transition-[background-color,color,box-shadow] duration-150 ${
               mode === "login"
                 ? "bg-white text-ink shadow-xs"
                 : "text-muted hover:text-ink"
@@ -281,7 +285,6 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
           <h1 className="text-[26px] font-bold tracking-tight text-ink">
             {copy.title}
           </h1>
-          <p className="mt-2 text-sm leading-[1.6] text-muted">{copy.body}</p>
         </div>
 
         <form onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -342,7 +345,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-0 my-auto h-7 rounded-md px-2.5 text-xs font-semibold text-brand transition-colors hover:text-brand-deep"
+                    className="absolute inset-y-0 right-0 my-auto min-h-11 rounded-md px-3 text-[15px] font-semibold text-brand transition-colors hover:text-brand-deep sm:text-sm"
                   >
                     {showPassword ? "Ẩn" : "Hiện"}
                   </button>
@@ -379,7 +382,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-0 my-auto h-7 rounded-md px-2.5 text-xs font-semibold text-brand transition-colors hover:text-brand-deep"
+                    className="absolute inset-y-0 right-0 my-auto min-h-11 rounded-md px-3 text-[15px] font-semibold text-brand transition-colors hover:text-brand-deep sm:text-sm"
                   >
                     {showPassword ? "Ẩn" : "Hiện"}
                   </button>
@@ -391,21 +394,22 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
           {err && (
             <p
               role="alert"
-              className="rounded-xl border border-warn/25 bg-warn/8 px-3.5 py-2.5 text-[13px] leading-5 text-warn"
+              className="rounded-xl border border-warn/25 bg-warn/8 px-3.5 py-2.5 text-sm leading-5 text-warn"
             >
               {err}
             </p>
           )}
 
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-2 text-[13px] text-muted">
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex min-h-11 items-center gap-2.5 text-sm text-muted">
               <input type="checkbox" defaultChecked className="size-4 accent-brand" />
               Ghi nhớ đăng nhập
             </label>
             {mode === "login" && (
               <Link
                 to="/reset-password"
-                className="text-[13px] font-semibold text-brand transition-colors hover:text-brand-deep"
+                onClick={dismissModal}
+                className="inline-flex min-h-11 items-center text-sm font-semibold text-brand transition-colors hover:text-brand-deep"
               >
                 Quên mật khẩu?
               </Link>
@@ -442,7 +446,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
         </form>
 
         {/* Phân cách & Đăng nhập nhanh Google OAuth 2.0 (POST /api/v1/auth/google) */}
-        <div className="my-5 flex items-center gap-3 text-xs text-muted">
+        <div className="my-5 flex items-center gap-3 text-sm text-muted">
           <span className="h-px flex-1 bg-line" />
           <span>hoặc</span>
           <span className="h-px flex-1 bg-line" />
@@ -452,7 +456,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
           type="button"
           disabled={submitting}
           onClick={handleGoogleButton}
-          className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-60"
+          className="flex min-h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-[15px] font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-60 sm:text-sm"
         >
           <svg viewBox="0 0 24 24" className="size-4.5 shrink-0" aria-hidden="true">
             <path
@@ -477,22 +481,22 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
 
         {showGooglePrompt && (
           <div className="mt-3 rounded-xl border border-brand/25 bg-surface p-3.5">
-            <p className="text-xs leading-5 text-body">
-              Xác thực tài khoản Google trực tiếp qua <code className="font-mono text-[11px]">POST /api/v1/auth/google</code>:
+            <p className="text-sm leading-5 text-body">
+              Xác thực tài khoản Google trực tiếp qua <code className="font-mono text-xs">POST /api/v1/auth/google</code>:
             </p>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2.5 flex gap-2">
               <input
                 type="email"
                 value={googleDemoEmail}
                 onChange={(e) => setGoogleDemoEmail(e.target.value)}
                 placeholder="tenban@gmail.com"
-                className="input h-9 flex-1 text-xs"
+                className="input min-h-12 flex-1 text-base sm:text-[15px]"
               />
               <button
                 type="button"
                 disabled={submitting}
                 onClick={handleGoogleDevHandshake}
-                className="btn-primary h-9 shrink-0 px-3.5 text-xs"
+                className="btn-primary min-h-11 shrink-0 px-4 text-[15px] sm:text-sm"
               >
                 Xác thực
               </button>
@@ -500,21 +504,22 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
           </div>
         )}
 
-        {/* Bộ chọn nhanh 4 tài khoản mẫu đã seed trong PostgreSQL để giảng viên / hội đồng kiểm thử nhanh */}
+        {/* Bộ chọn nhanh tài khoản mẫu Demo đã seed trong PostgreSQL để giảng viên / hội đồng kiểm thử */}
         {mode === "login" && (
           <div className="mt-5 rounded-xl border border-line-soft bg-surface p-3">
-            <p className="text-[11px] font-semibold tracking-wide text-muted uppercase">
-              Điền nhanh tài khoản mẫu trên hệ thống
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">
+              Điền nhanh tài khoản Demo (Hòa Lạc · Hội đồng)
             </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {SEEDED_DEMO_ACCOUNTS.map((acc) => (
                 <button
                   key={acc.username}
                   type="button"
                   onClick={() => fillDemoAccount(acc.username, acc.password)}
-                  className="rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-semibold text-body transition-colors hover:border-brand hover:text-brand-deep"
+                  className="flex min-h-11 items-center justify-between gap-1.5 rounded-lg border border-line bg-white px-3 py-2 text-left text-[15px] font-semibold text-body transition-colors hover:border-brand hover:text-brand-deep sm:text-sm"
                 >
-                  {acc.label} ({acc.username})
+                  <span className="truncate">{acc.label}</span>
+                  <span className="shrink-0 font-mono text-xs text-muted">{acc.username}</span>
                 </button>
               ))}
             </div>
@@ -522,20 +527,24 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
         )}
 
         {mode === "register" && !isPopup && (
-          <p className="mt-4 text-center text-xs text-muted">
+          <p className="mt-4 text-center text-sm text-muted">
             Bạn là chủ vựa/trạm tái chế?{" "}
-            <Link to="/join-recycler" className="font-semibold text-brand hover:text-brand-deep">
+            <Link
+              to="/join-recycler"
+              onClick={dismissModal}
+              className="font-semibold text-brand hover:text-brand-deep"
+            >
               Đăng ký hồ sơ cơ sở thu mua
             </Link>
           </p>
         )}
 
-        <p className="mt-6 text-center text-[13px] text-muted">
+        <p className="mt-6 text-center text-sm text-muted">
           {copy.switchText}
           <button
             type="button"
             onClick={() => switchMode(copy.switchTo)}
-            className="ml-2 inline-flex h-9 items-center rounded-full bg-brand/10 px-3.5 font-semibold text-brand transition-[background-color,transform] duration-200 ease-out hover:bg-brand/18 active:scale-[0.97]"
+            className="ml-2 inline-flex min-h-11 items-center rounded-full bg-brand/10 px-4 text-[15px] font-semibold text-brand transition-[background-color,transform] duration-200 ease-out hover:bg-brand/18 active:scale-[0.97] sm:text-sm"
           >
             {copy.switchLink}
           </button>
@@ -547,7 +556,7 @@ export default function AuthForm({ mode: initialMode }: { mode: Mode }) {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
+    <label className="flex flex-col gap-2 text-sm font-semibold text-ink">
       {label}
       {children}
     </label>

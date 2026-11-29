@@ -8,9 +8,12 @@ import {
 import type { CollectionPartnerDto } from "@/lib/recyclerDiscoveryApi"
 import {
   getAccessToken,
+  getInMemoryJwtRole,
   getRefreshToken,
   getSession,
   hasLiveBackendAuth,
+  hasSessionCookieFlag,
+  isRealJwt,
   isStoredAccessTokenExpired,
   type Role,
 } from "@/lib/session"
@@ -51,8 +54,12 @@ export interface RecyclerApplicationDetailDto {
   operatingHours: string
   contactPhone: string
   description?: string | null
+  recyclerType?: "Facility" | "Individual" | string
   legalPermitUrl?: string | null
   businessPhotoUrl?: string | null
+  identityCardFrontUrl?: string | null
+  identityCardBackUrl?: string | null
+  businessPhotoUrls?: string[]
   verificationStatus: "Pending" | "Verified" | "Rejected" | string
   activeStatus: "Online" | "Offline" | string
   rejectionReason?: string | null
@@ -85,11 +92,20 @@ export interface RecyclerProfileDto {
   description?: string | null
   legalPermitUrl?: string | null
   businessPhotoUrl?: string | null
+  recyclerType?: "Facility" | "Individual" | string
+  businessPhotoUrls?: string[]
   verificationStatus: string
   activeStatus: string
   rejectionReason?: string | null
   busyReason?: string | null
   activePriceCount: number
+}
+
+export interface ScheduleDayDto {
+  dayOfWeek: number
+  isClosed: boolean
+  openTime?: string | null
+  closeTime?: string | null
 }
 
 export interface AvailabilityDto {
@@ -98,6 +114,7 @@ export interface AvailabilityDto {
   verificationStatus: string
   busyReason?: string | null
   operatingHours: string
+  weeklySchedule?: ScheduleDayDto[]
   activePriceCount: number
 }
 
@@ -113,6 +130,8 @@ export interface WasteCategoryDto {
   description?: string | null
   standardBinColor?: string | null
   iconUrl?: string | null
+  isRecyclable?: boolean
+  status?: string
 }
 
 export interface RecyclerPriceDto {
@@ -276,10 +295,16 @@ export interface TradeOrderApiDto {
   lines?: TradeOrderLineApiDto[] | null
   isInquiryOnly?: boolean
   qrCodeValue: string
+  lastMessagePreview?: string | null
+  lastMessageSenderId?: string | null
+  lastMessageSenderRole?: string | null
+  lastMessageAt?: string | null
+  unreadCount?: number | null
 }
 
 export interface StaffApplicationView extends Application {
   userId?: string
+  recyclerType?: "Facility" | "Individual" | string
   representativeName?: string
   phone?: string
   email?: string
@@ -287,6 +312,9 @@ export interface StaffApplicationView extends Application {
   longitude: number
   legalPermitUrl?: string
   businessPhotoUrl?: string
+  businessPhotoUrls?: string[]
+  identityCardFrontUrl?: string
+  identityCardBackUrl?: string
   fromBackend?: boolean
 }
 
@@ -376,34 +404,44 @@ function writeSyncState(next: LocalWorkflowSyncState) {
   }
 }
 
+const inMemoryRoleTokens: Partial<Record<Role, string>> = {}
+
 /**
- * Tự động lấy JWT tương ứng với vai trò hiện tại nếu phiên đăng nhập giả lập (`session.ts`)
- * chưa lưu `ecolink:token`. Không chạm tới khoá `ecolink:user` để giữ ổn định tuyệt đối cho `useSession()`.
+ * Tự động lấy JWT tương ứng với vai trò hiện tại nếu đang ở chế độ dùng thử không đăng nhập.
+ * Khi đã đăng nhập Backend qua HttpOnly Cookie (`fromBackend === true`), tuyệt đối không tráo đổi Cookie.
  */
 export async function ensureRoleJwt(role: Role): Promise<string | null> {
-  if (typeof localStorage === "undefined") return null
+  if (typeof window === "undefined") return null
 
   const currentSession = getSession()
-  const existingGlobal = localStorage.getItem("ecolink:token")
-  if (
-    existingGlobal &&
+  const existingToken = getAccessToken()
+  const roleMatches =
     currentSession &&
     (currentSession.role === role || (role === "staff" && currentSession.role === "admin"))
-  ) {
-    if (isStoredAccessTokenExpired(10)) {
-      if (getRefreshToken()) {
-        return rotateRefreshTokenSingleFlight()
+
+  if (roleMatches && existingToken) {
+    if (isRealJwt(existingToken)) {
+      const jwtRole = getInMemoryJwtRole()
+      const jwtRoleMatches =
+        !jwtRole || jwtRole === role || (role === "staff" && jwtRole === "admin")
+      if (isStoredAccessTokenExpired(10) || !jwtRoleMatches) {
+        if (getRefreshToken()) {
+          return rotateRefreshTokenSingleFlight()
+        }
+        clearSessionOnUnauthorized()
+        return null
       }
-      clearSessionOnUnauthorized()
-      return null
+      return existingToken
     }
-    return existingGlobal
+
+    // Phiên đang xác thực qua HttpOnly Cookie sau reload: để trình duyệt tự gửi Cookie
+    return existingToken
   }
 
-  // Nếu người dùng đã đăng nhập Backend thật theo đúng vai trò này nhưng token đã bị xóa -> không tráo sang tài khoản demo khác
+  // Nếu người dùng đã đăng nhập Backend thật theo đúng vai trò này nhưng token trong RAM chưa có -> xoay vòng từ Cookie
   if (
-    currentSession?.fromBackend &&
-    (currentSession.role === role || (role === "staff" && currentSession.role === "admin"))
+    (currentSession?.fromBackend || hasSessionCookieFlag()) &&
+    roleMatches
   ) {
     if (getRefreshToken()) {
       return rotateRefreshTokenSingleFlight()
@@ -412,19 +450,24 @@ export async function ensureRoleJwt(role: Role): Promise<string | null> {
     return null
   }
 
-  const roleTokenKey = `ecolink:jwt:${role}`
-  const cachedRoleToken = localStorage.getItem(roleTokenKey)
+  // Nếu đang đăng nhập tài khoản Backend khác vai trò -> không gọi login đè Cookie của phiên hiện tại
+  if (currentSession?.fromBackend || hasSessionCookieFlag()) {
+    return null
+  }
+
+  const cachedRoleToken = inMemoryRoleTokens[role]
   if (cachedRoleToken) return cachedRoleToken
 
   const creds = DEMO_BACKEND_CREDENTIALS[role]
   try {
     const res = await apiRequest<AuthLoginResponseDto>("/api/v1/auth/login", {
       method: "POST",
+      headers: { "X-EcoLink-No-Cookie": "1" },
       body: JSON.stringify(creds),
     })
     const token = res.data?.accessToken
     if (token) {
-      localStorage.setItem(roleTokenKey, token)
+      inMemoryRoleTokens[role] = token
       return token
     }
   } catch {
@@ -433,11 +476,12 @@ export async function ensureRoleJwt(role: Role): Promise<string | null> {
       try {
         const adminRes = await apiRequest<AuthLoginResponseDto>("/api/v1/auth/login", {
           method: "POST",
+          headers: { "X-EcoLink-No-Cookie": "1" },
           body: JSON.stringify(DEMO_BACKEND_CREDENTIALS.admin),
         })
         const token = adminRes.data?.accessToken
         if (token) {
-          localStorage.setItem(roleTokenKey, token)
+          inMemoryRoleTokens[role] = token
           return token
         }
       } catch {
@@ -461,7 +505,7 @@ async function authorizedRequest<T>(
   let token = await ensureRoleJwt(role)
   const makeHeaders = (jwt: string | null) => {
     const h = new Headers(options.headers)
-    if (jwt) h.set("Authorization", `Bearer ${jwt}`)
+    if (isRealJwt(jwt)) h.set("Authorization", `Bearer ${jwt}`)
     return h
   }
 
@@ -471,13 +515,8 @@ async function authorizedRequest<T>(
       headers: makeHeaders(token),
     })
   } catch (err) {
-    if (
-      !isActingRealUser &&
-      err instanceof ApiError &&
-      err.status === 401 &&
-      typeof localStorage !== "undefined"
-    ) {
-      localStorage.removeItem(`ecolink:jwt:${role}`)
+    if (!isActingRealUser && err instanceof ApiError && err.status === 401) {
+      delete inMemoryRoleTokens[role]
       token = await ensureRoleJwt(role)
       if (token) {
         return apiRequest<T>(path, {
@@ -492,7 +531,10 @@ async function authorizedRequest<T>(
 
 /* ------------------------------------------------------------------ Link 1: Đăng ký cơ sở (U-17) */
 
+export type RecyclerPartnerType = "Facility" | "Individual"
+
 export interface SubmitRecyclerOnboardingInput {
+  recyclerType: RecyclerPartnerType
   facilityName: string
   representativeName: string
   phone: string
@@ -501,7 +543,11 @@ export interface SubmitRecyclerOnboardingInput {
   latitude: number
   longitude: number
   materials: string[]
-  documents: File[]
+  permitFile?: File | null
+  facilityPhotoFiles?: File[]
+  cccdFrontFile?: File | null
+  cccdBackFile?: File | null
+  documents?: File[]
 }
 
 export interface SubmitRecyclerOnboardingResult {
@@ -510,9 +556,9 @@ export interface SubmitRecyclerOnboardingResult {
   userId?: string
 }
 
-async function uploadSingleDocument(
+export async function uploadSingleDocument(
   file: File,
-  documentType: "permit" | "facility-photo",
+  documentType: "permit" | "facility-photo" | "cccd-front" | "cccd-back",
 ): Promise<string> {
   const form = new FormData()
   form.append("file", file)
@@ -526,6 +572,24 @@ async function uploadSingleDocument(
     },
   )
   return res.data.fileUrl
+}
+
+async function uploadWithOfflineFallback(
+  file: File,
+  documentType: "permit" | "facility-photo" | "cccd-front" | "cccd-back",
+  folder: string,
+): Promise<string> {
+  try {
+    return await uploadSingleDocument(file, documentType)
+  } catch (uploadErr) {
+    if (
+      (uploadErr instanceof ApiError && !uploadErr.isNetworkError) ||
+      hasLiveBackendAuth()
+    ) {
+      throw uploadErr
+    }
+    return `https://mock-r2.ecolink.vn/recycler-kyb/${folder}/${encodeURIComponent(file.name)}`
+  }
 }
 
 export function formatRecyclerApplicationCode(
@@ -581,56 +645,55 @@ export async function submitRecyclerOnboarding(
       .slice(0, 12) || "recycler"
   const suffix = String(Date.now()).slice(-5)
   const username = `${slug}_${suffix}`
-  const email =
-    input.email.trim() || `${username}@partner.ecolink.vn`
+  const email = input.email.trim()
 
   const currentSession = getSession()
   const isAuthenticatedUpgrade = Boolean(getAccessToken())
   const resolvedRepresentative = (
-    input.representativeName.trim() ||
-    currentSession?.name?.trim() ||
-    input.facilityName.trim()
+    input.representativeName.trim() || currentSession?.name?.trim() || ""
   ).slice(0, 100)
 
   try {
-    let legalPermitUrl = `https://mock-r2.ecolink.vn/recycler-kyb/legal-permits/${encodeURIComponent(
-      input.documents[0]?.name || "giay-phep.pdf",
-    )}`
-    let businessPhotoUrl = `https://mock-r2.ecolink.vn/recycler-kyb/facility-photos/${encodeURIComponent(
-      input.documents[1]?.name || input.documents[0]?.name || "kho-bai.jpg",
-    )}`
+    const isIndividual = input.recyclerType === "Individual"
+    let legalPermitUrl = ""
+    let businessPhotoUrl = ""
+    let businessPhotoUrls: string[] | undefined
+    let identityCardFrontUrl: string | undefined
+    let identityCardBackUrl: string | undefined
 
-    if (input.documents[0]) {
-      try {
-        legalPermitUrl = await uploadSingleDocument(input.documents[0], "permit")
-      } catch (uploadErr) {
-        if (
-          (uploadErr instanceof ApiError && !uploadErr.isNetworkError) ||
-          hasLiveBackendAuth()
-        ) {
-          throw uploadErr
-        }
-        // Giữ URL mô phỏng hợp lệ nếu chạy ngoại tuyến hoàn toàn
+    if (isIndividual) {
+      if (input.cccdFrontFile) {
+        identityCardFrontUrl = await uploadWithOfflineFallback(
+          input.cccdFrontFile,
+          "cccd-front",
+          "identity-cards",
+        )
       }
-    }
-    if (input.documents[1]) {
-      try {
-        businessPhotoUrl = await uploadSingleDocument(input.documents[1], "facility-photo")
-      } catch (uploadErr) {
-        if (
-          (uploadErr instanceof ApiError && !uploadErr.isNetworkError) ||
-          hasLiveBackendAuth()
-        ) {
-          throw uploadErr
-        }
-        // Giữ URL mô phỏng hợp lệ nếu chạy ngoại tuyến hoàn toàn
+      if (input.cccdBackFile) {
+        identityCardBackUrl = await uploadWithOfflineFallback(
+          input.cccdBackFile,
+          "cccd-back",
+          "identity-cards",
+        )
       }
-    } else if (
-      input.documents[0] &&
-      legalPermitUrl &&
-      !legalPermitUrl.startsWith("https://mock-r2.ecolink.vn/")
-    ) {
-      businessPhotoUrl = legalPermitUrl
+    } else {
+      const permit = input.permitFile ?? input.documents?.[0] ?? null
+      const photos =
+        input.facilityPhotoFiles && input.facilityPhotoFiles.length > 0
+          ? input.facilityPhotoFiles
+          : input.documents?.slice(1) ?? []
+
+      if (permit) {
+        legalPermitUrl = await uploadWithOfflineFallback(permit, "permit", "legal-permits")
+      }
+      if (photos.length > 0) {
+        businessPhotoUrls = await Promise.all(
+          photos.map((photo) =>
+            uploadWithOfflineFallback(photo, "facility-photo", "facility-photos"),
+          ),
+        )
+        businessPhotoUrl = businessPhotoUrls[0] ?? ""
+      }
     }
 
     if (isAuthenticatedUpgrade) {
@@ -639,6 +702,7 @@ export async function submitRecyclerOnboarding(
         {
           method: "POST",
           body: JSON.stringify({
+            recyclerType: input.recyclerType,
             facilityName: input.facilityName.trim(),
             representativeName: resolvedRepresentative,
             businessAddress: input.businessAddress.trim(),
@@ -649,6 +713,9 @@ export async function submitRecyclerOnboarding(
             description,
             legalPermitUrl,
             businessPhotoUrl,
+            businessPhotoUrls: isIndividual ? undefined : businessPhotoUrls,
+            identityCardFrontUrl: isIndividual ? identityCardFrontUrl : undefined,
+            identityCardBackUrl: isIndividual ? identityCardBackUrl : undefined,
           }),
         },
       )
@@ -673,6 +740,7 @@ export async function submitRecyclerOnboarding(
         password: `Eco@${suffix}99`,
         fullName: resolvedRepresentative,
         phoneNumber: cleanPhone,
+        recyclerType: input.recyclerType,
         facilityName: input.facilityName.trim(),
         representativeName: resolvedRepresentative,
         businessAddress: input.businessAddress.trim(),
@@ -683,6 +751,9 @@ export async function submitRecyclerOnboarding(
         description,
         legalPermitUrl,
         businessPhotoUrl,
+        businessPhotoUrls: isIndividual ? undefined : businessPhotoUrls,
+        identityCardFrontUrl: isIndividual ? identityCardFrontUrl : undefined,
+        identityCardBackUrl: isIndividual ? identityCardBackUrl : undefined,
       }),
     })
 
@@ -697,27 +768,30 @@ export async function submitRecyclerOnboarding(
       userId: createdId || undefined,
     }
   } catch (err) {
-    if (err instanceof ApiError && !err.isNetworkError) {
+    if (hasLiveBackendAuth() || !(err instanceof ApiError && err.isNetworkError)) {
       throw err
-    }
-    if (hasLiveBackendAuth()) {
-      throw err instanceof Error
-        ? err
-        : new Error("Không thể gửi hồ sơ thẩm định lên máy chủ lúc này. Vui lòng thử lại.")
     }
 
     // Dự phòng ngoại tuyến: chỉ chạy khi thực sự không có máy chủ Backend và chưa đăng nhập thực
     const fallbackCode = `HS-${yyyy}-${suffix.slice(-4)}`
     const state = readSyncState()
+    const offlineDocs =
+      input.recyclerType === "Individual"
+        ? [input.cccdFrontFile?.name, input.cccdBackFile?.name].filter((x): x is string => Boolean(x))
+        : [
+            input.permitFile?.name,
+            ...(input.facilityPhotoFiles ?? []).map((f) => f.name),
+          ].filter((x): x is string => Boolean(x))
     const offlineApp: StaffApplicationView = {
       id: fallbackCode,
+      recyclerType: input.recyclerType,
       name: input.facilityName.trim(),
       representativeName: input.representativeName.trim() || undefined,
       phone: input.phone.trim(),
       email,
       address: input.businessAddress.trim(),
       materials: input.materials.join(", "),
-      docs: input.documents.map((d) => d.name),
+      docs: offlineDocs.length > 0 ? offlineDocs : (input.documents ?? []).map((d) => d.name),
       date: `${dd}/${mm}/${yyyy}`,
       status: "pending",
       latitude: input.latitude,
@@ -741,6 +815,7 @@ export async function submitRecyclerOnboarding(
 export async function fetchRecyclerStatus(): Promise<{
   profile: RecyclerProfileDto
   isOnline: boolean
+  weeklySchedule: ScheduleDayDto[]
   fromBackend: boolean
 }> {
   try {
@@ -765,9 +840,13 @@ export async function fetchRecyclerStatus(): Promise<{
     return {
       profile: profileRes.data,
       isOnline: availRes.data.isOnline,
+      weeklySchedule: Array.isArray(availRes.data.weeklySchedule) ? availRes.data.weeklySchedule : [],
       fromBackend: true,
     }
-  } catch {
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
     const state = readSyncState()
     return {
       profile: {
@@ -786,6 +865,7 @@ export async function fetchRecyclerStatus(): Promise<{
         activePriceCount: 4,
       },
       isOnline: state.demoRecyclerOnline,
+      weeklySchedule: [],
       fromBackend: false,
     }
   }
@@ -823,7 +903,7 @@ export async function toggleRecyclerOnlineStatus(nextOnline: boolean): Promise<{
       fromBackend: true,
     }
   } catch (err) {
-    if (err instanceof ApiError && !err.isNetworkError && err.status >= 400 && err.status < 500) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
       throw err
     }
 
@@ -877,7 +957,10 @@ export async function updateRecyclerWarehousePin(
     })
 
     return { profile: res.data, fromBackend: true }
-  } catch {
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
     const updated: RecyclerProfileDto = {
       ...currentProfile,
       latitude: nextLat,
@@ -891,6 +974,104 @@ export async function updateRecyclerWarehousePin(
       demoRecyclerAddress: updated.businessAddress,
     })
     return { profile: updated, fromBackend: false }
+  }
+}
+
+export async function updateRecyclerProfile(
+  currentProfile: RecyclerProfileDto,
+  patch: Partial<
+    Pick<
+      RecyclerProfileDto,
+      | "facilityName"
+      | "representativeName"
+      | "businessAddress"
+      | "latitude"
+      | "longitude"
+      | "contactPhone"
+      | "operatingHours"
+      | "description"
+      | "businessPhotoUrl"
+    >
+  >,
+): Promise<{ profile: RecyclerProfileDto; message: string; fromBackend: boolean }> {
+  const merged: RecyclerProfileDto = {
+    ...currentProfile,
+    ...patch,
+  }
+  try {
+    const res = await authorizedRequest<RecyclerProfileDto>(
+      "recycler",
+      "/api/v1/recycler/profile",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          facilityName: merged.facilityName.trim(),
+          representativeName: merged.representativeName?.trim() || null,
+          businessAddress: merged.businessAddress.trim(),
+          latitude: merged.latitude,
+          longitude: merged.longitude,
+          contactPhone: merged.contactPhone.trim(),
+          operatingHours: merged.operatingHours?.trim() || null,
+          description: merged.description?.trim() || null,
+          businessPhotoUrl: merged.businessPhotoUrl?.trim() || null,
+        }),
+      },
+    )
+    return {
+      profile: res.data,
+      message: res.message || "Đã cập nhật hồ sơ cơ sở thu mua thành công.",
+      fromBackend: true,
+    }
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
+    return {
+      profile: merged,
+      message: "Đã cập nhật thông tin cơ sở ở chế độ demo ngoại tuyến.",
+      fromBackend: false,
+    }
+  }
+}
+
+export async function updateRecyclerWeeklySchedule(
+  days: ScheduleDayDto[],
+): Promise<{ availability: AvailabilityDto; message: string; fromBackend: boolean }> {
+  try {
+    const res = await authorizedRequest<AvailabilityDto>(
+      "recycler",
+      "/api/v1/recycler/availability/schedule",
+      {
+        method: "PUT",
+        body: JSON.stringify({ days }),
+      },
+    )
+    return {
+      availability: res.data,
+      message: res.message || "Đã cập nhật lịch hoạt động theo tuần.",
+      fromBackend: true,
+    }
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
+    const openDays = days.filter((d) => !d.isClosed && d.openTime && d.closeTime)
+    const summary =
+      openDays.length > 0
+        ? `${openDays[0].openTime} - ${openDays[0].closeTime}`
+        : "Tạm đóng cả tuần"
+    return {
+      availability: {
+        isOnline: openDays.length > 0,
+        activeStatus: openDays.length > 0 ? "Online" : "Offline",
+        verificationStatus: "Verified",
+        operatingHours: summary,
+        weeklySchedule: days,
+        activePriceCount: 4,
+      },
+      message: "Đã lưu lịch hoạt động tuần (chế độ ngoại tuyến).",
+      fromBackend: false,
+    }
   }
 }
 
@@ -931,9 +1112,21 @@ function mapDtoToStaffView(dto: RecyclerApplicationDetailDto): StaffApplicationV
         ? "rejected"
         : "pending"
 
+  const recyclerType = dto.recyclerType === "Individual" ? "Individual" : "Facility"
+  const businessPhotoUrls = Array.isArray(dto.businessPhotoUrls) && dto.businessPhotoUrls.length > 0
+    ? dto.businessPhotoUrls.filter((u) => Boolean(u && u.trim()))
+    : dto.businessPhotoUrl
+      ? [dto.businessPhotoUrl]
+      : []
+
   const docs: string[] = []
-  if (dto.legalPermitUrl) docs.push("Giấy phép kinh doanh / pháp lý")
-  if (dto.businessPhotoUrl) docs.push("Ảnh mặt tiền kho bãi")
+  if (recyclerType === "Individual") {
+    if (dto.identityCardFrontUrl) docs.push("CCCD mặt trước")
+    if (dto.identityCardBackUrl) docs.push("CCCD mặt sau")
+  } else {
+    if (dto.legalPermitUrl) docs.push("Giấy phép kinh doanh / pháp lý")
+    if (businessPhotoUrls.length > 0) docs.push(`Bộ ảnh kho bãi (${businessPhotoUrls.length}/5)`)
+  }
   if (docs.length === 0) docs.push("Hồ sơ đăng ký điện tử")
 
   const rawDesc = dto.description?.replace(/^Thu mua:\s*/i, "").trim()
@@ -941,6 +1134,7 @@ function mapDtoToStaffView(dto: RecyclerApplicationDetailDto): StaffApplicationV
   return {
     id: formatRecyclerApplicationCode(dto.userId, dto.submittedAt),
     userId: dto.userId,
+    recyclerType,
     name: dto.facilityName,
     representativeName: dto.representativeName ?? dto.applicantFullName,
     phone: dto.contactPhone,
@@ -955,6 +1149,9 @@ function mapDtoToStaffView(dto: RecyclerApplicationDetailDto): StaffApplicationV
     longitude: Number(dto.longitude) || 105.5253,
     legalPermitUrl: dto.legalPermitUrl ?? undefined,
     businessPhotoUrl: dto.businessPhotoUrl ?? undefined,
+    businessPhotoUrls,
+    identityCardFrontUrl: dto.identityCardFrontUrl ?? undefined,
+    identityCardBackUrl: dto.identityCardBackUrl ?? undefined,
     fromBackend: true,
   }
 }
@@ -971,7 +1168,10 @@ export async function fetchStaffApplications(): Promise<{
     )
     const mapped = res.data.items.map(mapDtoToStaffView)
     return { items: mapped, fromBackend: true }
-  } catch {
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
     const state = readSyncState()
     const base = getInitialStaffApplications()
     const merged = [...state.customApplications, ...base]
@@ -1095,6 +1295,11 @@ export interface SyncedHandoverOrder {
   isInquiryOnly?: boolean
   reason?: string
   fromBackend?: boolean
+  lastMessagePreview?: string
+  lastMessageSenderId?: string
+  lastMessageSenderRole?: string
+  lastMessageAt?: string
+  unreadCount?: number
 }
 
 function mapBackendOrderStatus(rawStatus?: string | null, hasReason?: boolean): HandoverUiStatus {
@@ -1111,7 +1316,7 @@ function mapBackendOrderStatus(rawStatus?: string | null, hasReason?: boolean): 
 
 function mapApiOrderToSynced(o: TradeOrderApiDto): SyncedHandoverOrder {
   const fallbackWasteId = o.categoryCode
-    ? (CATEGORY_TO_WASTE_ID[o.categoryCode.toLowerCase()] ?? "pet")
+    ? (CATEGORY_TO_WASTE_ID[o.categoryCode.toLowerCase()] ?? o.categoryCode.toLowerCase())
     : "pet"
 
   const mappedLines =
@@ -1150,6 +1355,11 @@ function mapApiOrderToSynced(o: TradeOrderApiDto): SyncedHandoverOrder {
     isInquiryOnly: Boolean(o.isInquiryOnly),
     reason: o.cancelReason ?? undefined,
     fromBackend: true,
+    lastMessagePreview: o.lastMessagePreview?.trim() || undefined,
+    lastMessageSenderId: o.lastMessageSenderId ?? undefined,
+    lastMessageSenderRole: o.lastMessageSenderRole ?? undefined,
+    lastMessageAt: o.lastMessageAt ?? undefined,
+    unreadCount: typeof o.unreadCount === "number" ? o.unreadCount : 0,
   }
 }
 
@@ -1179,7 +1389,7 @@ export async function createHandoverOrder(input: CreateHandoverInput): Promise<{
   const categoryCode = isInquiryDraft
     ? undefined
     : primary
-      ? (WASTE_ID_TO_CATEGORY[primary.wasteId] ?? "plastic")
+      ? (WASTE_ID_TO_CATEGORY[primary.wasteId] ?? primary.wasteId)
       : "plastic"
   const partnerGuid =
     input.partnerId && /^[0-9a-fA-F-]{36}$/.test(input.partnerId)
@@ -1242,7 +1452,7 @@ export async function createHandoverOrder(input: CreateHandoverInput): Promise<{
     }
     syncedWithBackend = true
   } catch (err) {
-    if (err instanceof ApiError && !err.isNetworkError && err.status >= 400 && err.status < 500) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
       throw err
     }
     syncedWithBackend = false
@@ -1337,38 +1547,27 @@ export async function updateHandoverOrderStatus(
   let mappedOrder: SyncedHandoverOrder | undefined
 
   if (isUuid) {
-    // Khi Recycler bấm Nhận đơn: ưu tiên gọi endpoint chuẩn BR-NEG-05 (/accept) để khóa điều khoản & phát SignalR
-    if (role === "recycler" && nextStatus === "Accepted") {
-      try {
-        await authorizedRequest<unknown>("recycler", `/api/v1/trade/orders/${orderId}/accept`, {
-          method: "POST",
-        })
-        syncedWithBackend = true
-      } catch {
-        // Nếu endpoint /accept từ chối, dự phòng sang PATCH /status
+    try {
+      const res = await authorizedRequest<TradeOrderApiDto>(
+        role,
+        `/api/v1/trade/orders/${orderId}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: nextStatus,
+            reason: reason?.trim() || undefined,
+          }),
+        },
+      )
+      if (res.data) {
+        mappedOrder = mapApiOrderToSynced(res.data)
       }
-    }
-
-    if (!syncedWithBackend) {
-      try {
-        const res = await authorizedRequest<TradeOrderApiDto>(
-          role,
-          `/api/v1/trade/orders/${orderId}/status`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({
-              status: nextStatus,
-              reason: reason?.trim() || undefined,
-            }),
-          },
-        )
-        if (res.data) {
-          mappedOrder = mapApiOrderToSynced(res.data)
-        }
-        syncedWithBackend = true
-      } catch {
-        syncedWithBackend = false
+      syncedWithBackend = true
+    } catch (err) {
+      if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+        throw err
       }
+      syncedWithBackend = false
     }
   }
 
@@ -1420,7 +1619,7 @@ export async function updateHandoverOrderTimeSlot(
       })
       syncedWithBackend = true
     } catch (err) {
-      if (err instanceof ApiError && !err.isNetworkError && err.status >= 400 && err.status < 500) {
+      if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
         throw err
       }
       syncedWithBackend = false
@@ -1440,6 +1639,94 @@ export async function updateHandoverOrderTimeSlot(
   }
 
   return { syncedWithBackend }
+}
+
+export interface UpdateHandoverOrderInput {
+  items: { wasteCategoryId: string; wasteId?: string; estimatedWeightKg: number; itemNote?: string }[]
+  photoUrls: string[]
+  proposedTimeSlotIso: string
+  dateVi?: string
+  slot?: string
+  pickupAddress: string
+  latitude?: number | null
+  longitude?: number | null
+  userNote?: string | null
+}
+
+export async function updateHandoverOrder(
+  orderId: string,
+  input: UpdateHandoverOrderInput,
+): Promise<{ order: HandoverRequestDetailApiDto | null; message: string; syncedWithBackend: boolean }> {
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)
+  if (!isUuid && hasLiveBackendAuth()) {
+    throw new Error("Đơn bàn giao này không phải bản ghi Backend hợp lệ để cập nhật.")
+  }
+
+  const safePhotos =
+    input.photoUrls.filter((u) => /^https?:\/\//i.test(u.trim())).slice(0, 5)
+  const photoUrls =
+    safePhotos.length > 0 ? safePhotos : ["https://r2.ecolink.vn/handover/default-waste.jpg"]
+
+  let syncedWithBackend = false
+  let updatedDto: HandoverRequestDetailApiDto | null = null
+  let message = "Đã cập nhật yêu cầu bàn giao."
+
+  if (isUuid) {
+    try {
+      const res = await authorizedRequest<HandoverRequestDetailApiDto>(
+        "user",
+        `/api/v1/handover-requests/${orderId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            items: input.items.map((it) => ({
+              wasteCategoryId: it.wasteCategoryId,
+              estimatedWeightKg: Number(it.estimatedWeightKg.toFixed(2)),
+              itemNote: it.itemNote?.trim() || null,
+            })),
+            photoUrls,
+            proposedTimeSlot: input.proposedTimeSlotIso,
+            pickupAddress: input.pickupAddress.trim(),
+            latitude: input.latitude ?? null,
+            longitude: input.longitude ?? null,
+            userNote: input.userNote?.trim() || null,
+          }),
+        },
+      )
+      updatedDto = res.data ?? null
+      message = res.message || message
+      syncedWithBackend = true
+    } catch (err) {
+      if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+        throw err
+      }
+    }
+  }
+
+  const state = readSyncState()
+  if (state.handoverOrders.some((x) => x.id === orderId)) {
+    writeSyncState({
+      ...state,
+      handoverOrders: state.handoverOrders.map((x) =>
+        x.id === orderId
+          ? {
+              ...x,
+              date: input.dateVi ?? x.date,
+              slot: input.slot ?? x.slot,
+              address: input.pickupAddress.trim(),
+              pickupLat: input.latitude ?? x.pickupLat,
+              pickupLng: input.longitude ?? x.pickupLng,
+              lines: input.items.map((it) => ({
+                wasteId: it.wasteId ?? x.lines[0]?.wasteId ?? "plastic",
+                kg: it.estimatedWeightKg,
+              })),
+            }
+          : x,
+      ),
+    })
+  }
+
+  return { order: updatedDto, message, syncedWithBackend }
 }
 
 export function findCachedHandoverOrder(orderId: string): SyncedHandoverOrder | null {
@@ -1533,25 +1820,24 @@ export async function fetchWasteCategories(): Promise<{
   fromBackend: boolean
 }> {
   try {
-    const res = await authorizedRequest<WasteCategoryDto[]>(
-      "recycler",
-      "/api/v1/waste-categories",
-      { method: "GET" },
-    )
-    if (Array.isArray(res.data) && res.data.length > 0) {
+    const res = await apiRequest<WasteCategoryDto[]>("/api/v1/waste-categories", {
+      method: "GET",
+    })
+    if (Array.isArray(res.data)) {
       return { items: res.data, fromBackend: true }
     }
-  } catch {
-    // Dự phòng khi máy chủ backend chưa bật
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
   }
 
   const fallback: WasteCategoryDto[] = [
-    { id: "11111111-1111-1111-1111-111111111101", code: "plastic", name: "Nhựa tái chế (Plastic)", standardBinColor: "cam" },
-    { id: "11111111-1111-1111-1111-111111111102", code: "paper", name: "Giấy báo & Tài liệu (Paper)", standardBinColor: "xanh lam" },
-    { id: "11111111-1111-1111-1111-111111111103", code: "cardboard", name: "Bìa carton (Cardboard)", standardBinColor: "nâu" },
-    { id: "11111111-1111-1111-1111-111111111104", code: "metal", name: "Kim loại & Vỏ lon (Metal)", standardBinColor: "xám" },
-    { id: "11111111-1111-1111-1111-111111111105", code: "glass", name: "Thủy tinh (Glass)", standardBinColor: "xanh lá" },
-    { id: "11111111-1111-1111-1111-111111111106", code: "trash", name: "Rác cồng kềnh / Pin / E-waste", standardBinColor: "đỏ" },
+    { id: "11111111-1111-1111-1111-111111111101", code: "plastic", name: "Nhựa tái chế (Plastic)", standardBinColor: "Cam", isRecyclable: true, status: "Active" },
+    { id: "11111111-1111-1111-1111-111111111102", code: "paper", name: "Giấy báo & Tài liệu (Paper)", standardBinColor: "Xanh dương", isRecyclable: true, status: "Active" },
+    { id: "11111111-1111-1111-1111-111111111103", code: "cardboard", name: "Bìa Carton (Cardboard)", standardBinColor: "Nâu vàng", isRecyclable: true, status: "Active" },
+    { id: "11111111-1111-1111-1111-111111111104", code: "metal", name: "Kim loại & Vỏ lon (Metal)", standardBinColor: "Xám kim loại", isRecyclable: true, status: "Active" },
+    { id: "11111111-1111-1111-1111-111111111105", code: "glass", name: "Thủy tinh (Glass)", standardBinColor: "Trắng", isRecyclable: true, status: "Active" },
   ]
   return { items: fallback, fromBackend: false }
 }
@@ -1615,8 +1901,10 @@ export async function saveRecyclerPrices(
       writeSyncState({ ...state, customPrices: res.data })
       return { items: res.data, syncedWithBackend: true }
     }
-  } catch {
-    // Backend offline fallback
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
   }
 
   const now = new Date().toISOString()
@@ -1745,6 +2033,32 @@ export async function uploadReceiptProofPhoto(
   return `https://images.ecolink.vn/proofs/${encodeURIComponent(file.name)}`
 }
 
+const PREVIEW_PLACEHOLDER_PHOTO = "https://images.ecolink.vn/proofs/preview-placeholder.jpg"
+
+export async function previewHandoverReceipt(
+  requestId: string,
+  req: CreateReceiptRequest,
+): Promise<ReceiptDto | null> {
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)
+  if (!isUuid) return null
+
+  const validPhotos = (req.scaleProofPhotoUrls ?? []).filter((u) => /^https?:\/\//i.test(u.trim()))
+  const res = await authorizedRequest<ReceiptDto>(
+    "recycler",
+    `/api/v1/recycler/handover-requests/${requestId}/receipt/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        items: req.items,
+        scaleProofPhotoUrls:
+          validPhotos.length > 0 ? validPhotos.slice(0, 5) : [PREVIEW_PLACEHOLDER_PHOTO],
+        receiptImageUrl: req.receiptImageUrl ?? null,
+      }),
+    },
+  )
+  return res.data ?? null
+}
+
 export async function createHandoverReceipt(
   requestId: string,
   req: CreateReceiptRequest,
@@ -1807,7 +2121,7 @@ export async function createHandoverReceipt(
     deviationPercent: 0,
     hasDeviationWarning: false,
     deviationMessage: null,
-    points: Math.round(totalWeight * 2),
+    points: 0,
     pointsCredited: false,
     scaleProofPhotoUrls: req.scaleProofPhotoUrls || [],
     receiptImageUrl: req.receiptImageUrl || null,
@@ -2007,8 +2321,25 @@ export async function fetchUserTransactions(
     if (res.data) {
       return { data: res.data, fromBackend: true }
     }
-  } catch {
-    // Dự phòng
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
+  }
+
+  if (hasLiveBackendAuth()) {
+    return {
+      data: {
+        items: [],
+        page,
+        pageSize,
+        totalCount: 0,
+        totalWeightKg: 0,
+        totalAmountCash: 0,
+        totalPoints: 0,
+      },
+      fromBackend: false,
+    }
   }
 
   const state = readSyncState()
@@ -2048,8 +2379,10 @@ export async function fetchRecyclerTransactions(
     if (res.data) {
       return { data: res.data, fromBackend: true }
     }
-  } catch {
-    // Dự phòng
+  } catch (err) {
+    if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+      throw err
+    }
   }
 
   return {

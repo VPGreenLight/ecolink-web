@@ -1,29 +1,25 @@
 import { useEffect, useRef, useState } from "react"
 import { Link, NavLink, useNavigate } from "react-router-dom"
-import { ROLE_HOME, ROLE_LABEL, signOut, useSession, type Role } from "@/lib/session"
+import { hasLiveBackendAuth, ROLE_HOME, ROLE_LABEL, signOut, useSession } from "@/lib/session"
 import { openAuthPopup } from "@/lib/popupAuth"
+import { isSsrSmokeTest } from "@/lib/hydration"
+import {
+  createNotificationHubConnection,
+  fetchMyNotifications,
+  getOfflineNotifications,
+  markAllNotificationsRead,
+  markAllOfflineNotificationsRead,
+  markNotificationRead,
+  markOfflineNotificationRead,
+  NOTIFICATIONS_UPDATED_EVENT,
+  resolveNotificationTarget,
+  type NotificationDto,
+  type NotificationUpdatedDetail,
+} from "@/lib/notificationsApi"
+import { useEntitlements } from "@/lib/servicePackageApi"
 import ConfirmLogoutDialog from "@/components/ConfirmLogoutDialog"
+import UserAvatar from "@/components/UserAvatar"
 import { NAV_LINKS } from "@/data/nav"
-
-function initialsOf(name: string) {
-  return name
-    .split(" ")
-    .slice(-2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase()
-}
-
-  /** Icon người dùng: viewBox cố định nên tỉ lệ đúng ở mọi size, khác với
-   *  hình tròn + thang vẽ bằng phần trăm trước đây. */
-function UserGlyph({ className }: { className: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <circle cx="12" cy="8" r="4.25" />
-      <path d="M12 13.75c-4.28 0-7.75 2.7-7.75 6.03V21h15.5v-1.22c0-3.33-3.47-6.03-7.75-6.03Z" />
-    </svg>
-  )
-}
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -44,23 +40,6 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-function Avatar({ user, size = "size-9" }: { user: string; size?: string }) {
-  if (user) {
-    return (
-      <span
-        className={`grid ${size} shrink-0 place-items-center rounded-full bg-[linear-gradient(145deg,#00874a,#004826)] text-[13px] leading-none font-bold tracking-wide text-white`}
-      >
-        {initialsOf(user)}
-      </span>
-    )
-  }
-  return (
-    <span className={`grid ${size} shrink-0 place-items-center rounded-full bg-surface-2`}>
-      <UserGlyph className="size-1/2 text-sage-line" />
-    </span>
-  )
-}
-
 /** Menu tài khoản: các mục dùng chung cho cả 4 vai trò sau đăng nhập. */
 const ACCOUNT_ITEMS = [
   {
@@ -70,16 +49,6 @@ const ACCOUNT_ITEMS = [
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
         <circle cx="12" cy="8" r="4" />
         <path d="M20 21a8 8 0 1 0-16 0" />
-      </svg>
-    ),
-  },
-  {
-    to: "/account/notifications",
-    label: "Thông báo",
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
-        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
       </svg>
     ),
   },
@@ -99,9 +68,7 @@ const ACCOUNT_ITEMS = [
  *  hiện khi đã đăng nhập — U-05 là bước nâng cấp từ tài khoản người dân lên
  *  cơ sở thu mua, người chưa có tài khoản thì chưa ở trong hệ sinh thái. */
 const EXPLORE = [
-  ["/terms", "Điều khoản"],
-  ["/ecofacts", "Eco Facts"],
-  // ["/partners", "Đối tác tái chế"],
+  ["/feedback", "Khiếu nại và góp ý"],
   ["/leaderboard", "Xếp hạng người dùng"],
 ] as const
 
@@ -136,6 +103,7 @@ function ExploreList({ close, withRegister }: { close: () => void; withRegister:
 
 function AccountMenu() {
   const session = useSession()
+  const entitlements = useEntitlements()
   const user = session?.name ?? ""
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -158,19 +126,6 @@ function AccountMenu() {
     }
   }, [open])
 
-  useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      if (e.data?.type === "AUTH_SUCCESS") {
-        const role = e.data.role as Role
-        navigate(role === "user" ? "/" : ROLE_HOME[role] || "/")
-      } else if (e.data?.type === "AUTH_LOGOUT") {
-        navigate("/")
-      }
-    }
-    window.addEventListener("message", onMessage)
-    return () => window.removeEventListener("message", onMessage)
-  }, [navigate])
-
   const logout = () => {
     setOpen(false)
     setConfirmLogout(true)
@@ -183,7 +138,7 @@ function AccountMenu() {
   }
 
   return (
-    <div className="relative" ref={ref}>
+    <div className="sm:relative" ref={ref}>
         {/* trigger: avatar + mũi tên trong một nút, hover chung */}
         <button
           type="button"
@@ -191,21 +146,21 @@ function AccountMenu() {
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex h-10 items-center gap-1 rounded-full border border-line bg-white px-1 shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-colors hover:border-sage-line hover:bg-surface-2"
+          className="flex h-10 items-center gap-1.5 rounded-full border border-line bg-white py-1 pr-2 pl-1 shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-colors hover:border-sage-line hover:bg-surface-2"
         >
-          <Avatar user={user} size="size-8" />
+          <UserAvatar name={user} avatarUrl={session?.avatarUrl} size="sm" />
           <Chevron open={open} />
         </button>
 
         {open && (
           <div
             role="menu"
-            className="absolute top-full right-0 mt-2.5 w-[360px] overflow-hidden rounded-2xl border border-line bg-white shadow-[0_20px_48px_-10px_rgba(15,31,21,0.18)]"
+            className="absolute top-[calc(100%+0.5rem)] right-3 left-3 max-h-[calc(100dvh-5.75rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-line bg-white shadow-[0_20px_48px_-10px_rgba(15,31,21,0.18)] sm:top-full sm:right-0 sm:left-auto sm:mt-2.5 sm:w-[360px]"
           >
             {user ? (
               <>
                 <div className="flex items-center gap-3.5 border-b border-line-soft bg-surface-2/60 px-4 py-3.5">
-                  <Avatar user={user} size="size-11" />
+                  <UserAvatar name={user} avatarUrl={session?.avatarUrl} size="md" />
                   <div className="min-w-0">
                     <p className="truncate text-base font-bold text-ink">{user}</p>
                     <p className="text-xs text-muted">{ROLE_LABEL[session!.role]}</p>
@@ -229,7 +184,58 @@ function AccountMenu() {
                     </Link>
                   ))}
 
-                  {/* Nút vào khu vực theo vai trò (chỉ hiện cho các vai trò vận hành, không hiện cho user) */}
+                  {/* Lối vào nhanh theo vai trò */}
+                  {session!.role === "user" && (
+                    <>
+                      <Link
+                        to="/user/transactions"
+                        onClick={() => setOpen(false)}
+                        className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
+                          <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                          <path d="M8 7h8M8 11h8M8 15h5" />
+                        </svg>
+                        Lịch sử biên nhận
+                      </Link>
+                      <Link
+                        to="/user/payout#citizen-packages"
+                        onClick={() => setOpen(false)}
+                        className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink"
+                      >
+                        <span className="flex items-center gap-3">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
+                            <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" />
+                            <path d="M5 21h14" />
+                          </svg>
+                          Gói dịch vụ
+                        </span>
+                        <span className="rounded-full bg-brand/12 px-2 py-0.5 text-[11px] font-bold text-brand-deep">
+                          {entitlements.currentTier}
+                        </span>
+                      </Link>
+                    </>
+                  )}
+                  {session!.role === "recycler" && (
+                    <Link
+                      to="/recycler/packages"
+                      onClick={() => setOpen(false)}
+                      className="flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink"
+                    >
+                      <span className="flex items-center gap-3">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
+                          <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" />
+                          <path d="M5 21h14" />
+                        </svg>
+                        Gói dịch vụ
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                        {entitlements.currentTier}
+                      </span>
+                    </Link>
+                  )}
+
+                  {/* Nút vào khu vực theo vai trò (chỉ hiện cho recycler, staff, admin) */}
                   {session!.role !== "user" && (
                     <Link
                       to={ROLE_HOME[session!.role]}
@@ -246,7 +252,7 @@ function AccountMenu() {
 
                 {/* Nhóm 2: Khám phá */}
                 <div className="border-t border-line-soft">
-                  <ExploreList close={() => setOpen(false)} withRegister />
+                  <ExploreList close={() => setOpen(false)} withRegister={session?.role === "user"} />
                 </div>
 
                 {/* Nhóm 3: Khác */}
@@ -348,11 +354,7 @@ export default function Navbar() {
         </nav>
 
         {/* ponytail: one height (40px) for every control here so the row reads as a single line */}
-        <div className="ml-auto flex items-center gap-3">
-          <span className="hidden h-10 items-center gap-1.5 text-xs whitespace-nowrap text-body md:flex">
-            <i className="size-1.5 rounded-full bg-brand-soft shadow-[0_0_0_3px_rgba(0,112,61,0.12)]" />
-            Hà Nội
-          </span>
+        <div className="ml-auto flex items-center gap-2 sm:gap-3">
           {!session && (
             <button
               type="button"
@@ -362,9 +364,370 @@ export default function Navbar() {
               Đăng nhập
             </button>
           )}
+          {session && (session.role === "user" || session.role === "recycler") && (
+            <NavLink
+              to="/chat"
+              title="Chatbox thương lượng"
+              aria-label="Chatbox thương lượng"
+              className={({ isActive }) =>
+                `group relative flex size-10 items-center justify-center rounded-full border shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-[color,border-color,background-color,transform] duration-200 ease-out active:scale-[0.96] ${
+                  isActive
+                    ? "border-brand/35 bg-brand/10 text-brand-deep"
+                    : "border-line bg-white text-muted hover:border-sage-line hover:bg-surface-2 hover:text-ink"
+                }`
+              }
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-[18px] transition-transform duration-200 group-hover:scale-105"
+              >
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+            </NavLink>
+          )}
+          {session && (
+            <NotificationBellMenu isLoggedIn={Boolean(session)} />
+          )}
           <AccountMenu />
         </div>
       </div>
     </header>
+  )
+}
+
+interface DropdownNote extends NotificationDto {
+  time: string
+  isBackend: boolean
+}
+
+function mapNotificationDto(n: NotificationDto, isBackend = true): DropdownNote {
+  return {
+    ...n,
+    title: n.title || "Thông báo hệ thống",
+    time: new Date(n.createdAt).toLocaleString("vi-VN"),
+    isBackend,
+  }
+}
+
+function NotificationBellMenu({ isLoggedIn }: { isLoggedIn: boolean }) {
+  const session = useSession()
+  const [open, setOpen] = useState(false)
+  const [filter, setFilter] = useState<"all" | "unread">("all")
+  const [items, setItems] = useState<DropdownNote[]>([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [loading, setLoading] = useState(false)
+  const [busyAll, setBusyAll] = useState(false)
+  const [err, setErr] = useState("")
+  const ref = useRef<HTMLDivElement>(null)
+  const live = isLoggedIn && !isSsrSmokeTest() && hasLiveBackendAuth()
+
+  useEffect(() => {
+    if (!open) return
+    const onDocClick = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false)
+    }
+    document.addEventListener("mousedown", onDocClick)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDocClick)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!isLoggedIn || isSsrSmokeTest()) {
+      setItems([])
+      setUnreadCount(0)
+      return
+    }
+    if (!live) {
+      const initial = getOfflineNotifications().map((n) => mapNotificationDto(n, false))
+      setItems(initial)
+      setUnreadCount(initial.filter((n) => !n.isRead).length)
+      const onLocalUpdated = (e: Event) => {
+        const detail = (e as CustomEvent<NotificationUpdatedDetail>).detail
+        if (detail?.readId) {
+          setItems((prev) => {
+            const next = prev.map((it) => (it.id === detail.readId ? { ...it, isRead: true } : it))
+            setUnreadCount(next.filter((it) => !it.isRead).length)
+            return next
+          })
+          return
+        }
+        if (typeof detail?.unreadCount === "number") {
+          setUnreadCount(Math.max(0, detail.unreadCount))
+          if (detail.unreadCount === 0) {
+            setItems((prev) => prev.map((it) => ({ ...it, isRead: true })))
+          }
+        }
+      }
+      window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated)
+      return () => {
+        window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated)
+      }
+    }
+    let active = true
+
+    const syncNotifications = () => {
+      setLoading(true)
+      void fetchMyNotifications({ pageNumber: 1, pageSize: 20 })
+        .then((res) => {
+          if (!active || !res.success || !res.data) return
+          setItems((res.data.items ?? []).map((n) => mapNotificationDto(n, true)))
+          setUnreadCount(res.data.unreadCount ?? 0)
+          setErr("")
+        })
+        .catch((error) => {
+          if (active) {
+            setErr(error instanceof Error ? error.message : "Không tải được thông báo.")
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false)
+        })
+    }
+
+    syncNotifications()
+
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<NotificationUpdatedDetail>).detail
+      if (detail?.readId) {
+        setItems((prev) => {
+          const next = prev.map((it) => (it.id === detail.readId ? { ...it, isRead: true } : it))
+          setUnreadCount(
+            typeof detail.unreadCount === "number"
+              ? Math.max(0, detail.unreadCount)
+              : next.filter((it) => !it.isRead).length,
+          )
+          return next
+        })
+        return
+      }
+      if (typeof detail?.unreadCount === "number") {
+        setUnreadCount(Math.max(0, detail.unreadCount))
+        if (detail.unreadCount === 0) {
+          setItems((prev) => prev.map((it) => ({ ...it, isRead: true })))
+        }
+        return
+      }
+      if (typeof detail?.delta === "number") {
+        setUnreadCount((c) => Math.max(0, c + detail.delta!))
+        return
+      }
+      syncNotifications()
+    }
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated)
+
+    const connection = createNotificationHubConnection({
+      onReceiveNotification: (incoming) => {
+        if (!active) return
+        const mapped = mapNotificationDto(incoming)
+        setItems((prev) => [mapped, ...prev.filter((x) => x.id !== mapped.id)].slice(0, 20))
+        if (!mapped.isRead) setUnreadCount((c) => c + 1)
+      },
+      onUnreadCountUpdated: (payload) => {
+        if (active && typeof payload?.unreadCount === "number") {
+          setUnreadCount(Math.max(0, payload.unreadCount))
+        }
+      },
+    })
+    if (connection) {
+      connection.start().catch(() => {})
+    }
+
+    return () => {
+      active = false
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated)
+      if (connection) {
+        connection.stop().catch(() => {})
+      }
+    }
+  }, [isLoggedIn, live])
+
+  const handleMarkOne = async (note: DropdownNote) => {
+    if (note.isRead) return
+    setItems((prev) => prev.map((x) => (x.id === note.id ? { ...x, isRead: true } : x)))
+    setUnreadCount((c) => Math.max(0, c - 1))
+    if (note.isBackend && live) {
+      try {
+        await markNotificationRead(note.id)
+      } catch {
+        // ignore inline error
+      }
+    } else {
+      markOfflineNotificationRead(note.id)
+    }
+  }
+
+  const handleMarkAll = async () => {
+    if (busyAll || unreadCount === 0) return
+    if (!live) {
+      setItems((prev) => prev.map((x) => ({ ...x, isRead: true })))
+      setUnreadCount(0)
+      markAllOfflineNotificationsRead()
+      return
+    }
+    setBusyAll(true)
+    try {
+      await markAllNotificationsRead()
+      setItems((prev) => prev.map((x) => ({ ...x, isRead: true })))
+      setUnreadCount(0)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Không thể đánh dấu đã đọc tất cả.")
+    } finally {
+      setBusyAll(false)
+    }
+  }
+
+  const visibleItems = filter === "unread" ? items.filter((n) => !n.isRead) : items
+
+  return (
+    <div className="sm:relative" ref={ref}>
+      <button
+        type="button"
+        aria-label={unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : "Thông báo"}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="group relative flex size-10 items-center justify-center rounded-full border border-line bg-white text-muted shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-[color,border-color,background-color,transform] duration-200 ease-out hover:border-sage-line hover:bg-surface-2 hover:text-ink active:scale-[0.96]"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className="size-[18px] transition-transform duration-200 group-hover:scale-105"
+        >
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 inline-flex min-w-[18px] items-center justify-center rounded-full border-2 border-white bg-brand px-1 text-[10px] leading-[14px] font-bold text-white tabular-nums">
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="Danh sách thông báo"
+          className="absolute top-[calc(100%+0.5rem)] right-3 left-3 flex max-h-[calc(100dvh-5.75rem)] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_20px_48px_-10px_rgba(15,31,21,0.18)] sm:top-full sm:right-0 sm:left-auto sm:mt-2.5 sm:w-[360px]"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-surface-2/60 px-4 py-3">
+            <div>
+              <p className="text-base font-bold text-ink">Thông báo</p>
+              <p className="text-xs text-muted">
+                {unreadCount > 0 ? `${unreadCount} chưa đọc` : "Đã đọc tất cả"}
+              </p>
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                disabled={busyAll}
+                onClick={() => void handleMarkAll()}
+                className="min-h-9 rounded-lg px-2.5 text-xs font-semibold text-brand-deep transition-colors hover:bg-surface-2 hover:underline disabled:opacity-50"
+              >
+                {busyAll ? "Đang xử lý..." : "Đọc tất cả"}
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 border-b border-line-soft px-4 py-2">
+            {(
+              [
+                ["all", `Tất cả (${items.length})`],
+                ["unread", `Chưa đọc (${unreadCount})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`min-h-8 rounded-full px-3 text-xs font-semibold transition-colors ${
+                  filter === key
+                    ? "bg-brand/12 text-brand-deep"
+                    : "text-muted hover:bg-surface-2 hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 divide-y divide-line-soft overflow-y-auto overscroll-contain">
+            {err && (
+              <p role="alert" className="px-4 py-2.5 text-xs font-medium text-warn">
+                {err}
+              </p>
+            )}
+            {loading && items.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-muted">Đang tải thông báo...</p>
+            ) : visibleItems.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-muted">
+                {filter === "unread" ? "Không có thông báo chưa đọc." : "Chưa có thông báo nào."}
+              </p>
+            ) : (
+              visibleItems.map((note) => {
+                const target = resolveNotificationTarget(note, session?.role)
+                return (
+                  <Link
+                    key={note.id}
+                    to={target.to}
+                    role="menuitem"
+                    onClick={() => {
+                      void handleMarkOne(note)
+                      setOpen(false)
+                    }}
+                    className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${
+                      note.isRead ? "bg-white" : "bg-brand/[0.04]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-sm font-bold text-ink">{note.title}</span>
+                      {!note.isRead && (
+                        <span
+                          className="mt-1.5 size-2 shrink-0 rounded-full bg-brand"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <p className="text-sm leading-5 text-body">{note.message}</p>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted tabular-nums">{note.time}</span>
+                      <span className="text-xs font-semibold text-brand-deep">
+                        {target.label} →
+                      </span>
+                    </div>
+                  </Link>
+                )
+              })
+            )}
+          </div>
+
+          <div className="border-t border-line-soft bg-surface-2/40 px-4 py-2 text-right">
+            <Link
+              to="/account/notifications"
+              onClick={() => setOpen(false)}
+              className="inline-flex min-h-9 items-center text-xs font-semibold text-brand-deep hover:underline"
+            >
+              Xem tất cả thông báo →
+            </Link>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

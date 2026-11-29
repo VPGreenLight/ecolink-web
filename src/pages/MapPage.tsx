@@ -1,6 +1,7 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { BadgeCheck, ChevronDown, Clock, MapPin, Navigation, Phone, Search, ShieldCheck, Tag } from "lucide-react"
+import { BadgeCheck, ChevronDown, Clock, List, Map as MapIcon, MapPin, Navigation, Phone, Search, Tag, User, X } from "lucide-react"
+import FacilityPhotoCard, { resolveFacilityPhotoSrc } from "@/components/FacilityPhotoCard"
 import ShinyText from "@/components/ShinyText"
 import LeafletRecyclerMap, {
   type SearchCoordinateSource,
@@ -8,7 +9,7 @@ import LeafletRecyclerMap, {
 import { ApiError } from "@/lib/api"
 import {
   filterAreaPresets,
-  resolveSearchCoordinates,
+  requestBrowserGeolocation,
   searchPlacesOnSubmit,
   type GeocodingSuggestionDto,
 } from "@/lib/geocodingApi"
@@ -18,21 +19,26 @@ import {
   formatVnd,
   getRecyclerPublicDetail,
   isDiscoverableCategory,
+  isPartnerOnline,
   LOCATION_PRESETS,
   RADIUS_OPTIONS,
   searchNearbyRecyclers,
   type CollectionPartnerDto,
   type DiscoverableCategory,
   type DiscoveryFallbackSuggestionDto,
+  type LocationPreset,
   type RecyclerSortBy,
 } from "@/lib/recyclerDiscoveryApi"
-import { getCategoryMeta, parsePreparationSteps } from "@/lib/wasteScanApi"
+import { fetchWasteCategories, getCategoryMeta, parsePreparationSteps } from "@/lib/wasteScanApi"
 import { applyOfflineWorkflowToPartners } from "@/lib/recyclerWorkflowApi"
 import {
   fetchRecyclerReviews,
   reportReview,
   type RecyclerReviewsSummaryDto,
 } from "@/lib/reviewComplaintApi"
+import { isSsrSmokeTest } from "@/lib/hydration"
+import { maskPhoneForGuest, openAuthPopup } from "@/lib/popupAuth"
+import { hasLiveBackendAuth, useSession } from "@/lib/session"
 
 /** Dữ liệu dự phòng chỉ dùng khi máy chủ Backend chưa được bật để người xem giao diện
  *  vẫn kiểm tra được bản đồ tương tác tại Hòa Lạc - Hà Nội & toàn quốc. */
@@ -190,15 +196,15 @@ const OFFLINE_PARTNERS: CollectionPartnerDto[] = [
   },
   {
     id: "22222222-2222-2222-2222-222222222222",
-    facilityName: "Vựa phế liệu EcoGreen",
+    facilityName: "Vựa phế liệu EcoGreen Hòa Lạc",
     representativeName: "Trần Thu Gom",
-    address: "123 Đường Nguyễn Hữu Cảnh, P. 22, Bình Thạnh, TP.HCM",
-    latitude: 10.7938,
-    longitude: 106.7182,
-    distanceKm: 2.54,
+    address: "Số 18 Đại lộ Thăng Long, Khu CNC Hòa Lạc, Thạch Thất, Hà Nội",
+    latitude: 21.0138,
+    longitude: 105.5256,
+    distanceKm: 0.16,
     contactPhone: "0988776655",
     operatingHours: "07:30 - 18:30",
-    description: "Chuyên thu mua nhựa sạch, bìa carton và vỏ lon nhôm tận nơi.",
+    description: "Chuyên thu mua nhựa sạch, bìa carton và vỏ lon nhôm tận nơi quanh Khu CNC Hòa Lạc.",
     materials: [
       {
         categoryCode: "plastic",
@@ -238,21 +244,36 @@ const CATEGORY_SHORT: Record<string, string> = {
   glass: "Thủy tinh",
 }
 
-/** U-05 Tìm kiếm cơ sở thu gom theo vị trí địa lý trên bản đồ tương tác (Privacy-First Geocoding).
+function getPartnerPriceSummary(
+  partner: CollectionPartnerDto,
+  category: "" | DiscoverableCategory,
+) {
+  const matchedMat = category
+    ? partner.materials.find((m) => m.categoryCode.toLowerCase() === category)
+    : undefined
+  const minPrice =
+    partner.materials.length > 0
+      ? Math.min(...partner.materials.map((m) => m.pricePerKg))
+      : 0
+  return { matchedMat, minPrice }
+}
+
+/** U-05 Tìm kiếm cơ sở thu gom theo vị trí địa lý trên bản đồ tương tác.
  *
  *  Kết nối trực tiếp với:
  *   - Bản đồ tương tác `Leaflet 1.9.4` + `CARTO Voyager` (`VITE_CARTO_API_KEY`)
  *   - Tìm kiếm 2 tầng: gợi ý tức thì bằng `LOCATION_PRESETS` khi gõ + `GET /api/v1/geocoding/search` khi nhấn Enter
- *   - Bảo mật vị trí `BR-MTH-05`: làm mờ toạ độ sang lưới `~500m` (`0.005°`) cho cả GPS, Click-to-Pin và địa chỉ tìm kiếm
  *   - `GET /api/v1/recyclers/nearby` & `GET /api/v1/recyclers/{recyclerId}` */
 export default function MapPage() {
+  const session = useSession()
+  const isGuest = !session && !isSsrSmokeTest()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialCatParam = searchParams.get("category")
   const initialCat: "" | DiscoverableCategory = isDiscoverableCategory(initialCatParam)
     ? (initialCatParam.trim().toLowerCase() as DiscoverableCategory)
     : ""
 
-  // Tâm neo gốc trước khi qua bộ lọc làm mờ vị trí ~500m (BR-MTH-05)
+  // Tâm neo gốc dùng làm tâm quét bán kính trên bản đồ
   const [rawAnchor, setRawAnchor] = useState<{
     rawLat: number
     rawLng: number
@@ -265,8 +286,6 @@ export default function MapPage() {
     source: "preset",
   })
 
-  // Mặc định BẬT ẩn vị trí chính xác (~500m) theo nguyên tắc Privacy-by-Design
-  const [privacyMode, setPrivacyMode] = useState<boolean>(true)
   const [showLocationPicker, setShowLocationPicker] = useState<boolean>(false)
 
   // Trạng thái ô tìm kiếm khu vực 2 tầng (Tầng 1: Presets 0ms | Tầng 2: Nominatim Proxy khi Submit)
@@ -280,10 +299,38 @@ export default function MapPage() {
   const [locatingGps, setLocatingGps] = useState<boolean>(false)
 
   const [category, setCategory] = useState<"" | DiscoverableCategory>(initialCat)
+  const [activeCatCodes, setActiveCatCodes] = useState<Set<string> | null>(null)
   const [radiusKm, setRadiusKm] = useState<number>(10)
   const [keyword, setKeyword] = useState<string>("")
   const [debouncedKeyword, setDebouncedKeyword] = useState<string>("")
   const [sortBy, setSortBy] = useState<RecyclerSortBy>("distance")
+
+  useEffect(() => {
+    if (isSsrSmokeTest()) return
+    let active = true
+    fetchWasteCategories()
+      .then((cats) => {
+        if (!active) return
+        setActiveCatCodes(new Set(cats.map((c) => c.code.toLowerCase())))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const visibleCategories = activeCatCodes
+    ? DISCOVERY_CATEGORIES.filter((c) => c.value === "" || activeCatCodes.has(c.value))
+    : DISCOVERY_CATEGORIES
+
+  useEffect(() => {
+    if (activeCatCodes && category && !activeCatCodes.has(category)) {
+      setCategory("")
+      const next = new URLSearchParams(searchParams)
+      next.delete("category")
+      setSearchParams(next, { replace: true })
+    }
+  }, [activeCatCodes, category, searchParams, setSearchParams])
 
   const [loading, setLoading] = useState<boolean>(false)
   const [isOfflineDemo, setIsOfflineDemo] = useState<boolean>(false)
@@ -294,13 +341,63 @@ export default function MapPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedDetail, setSelectedDetail] = useState<CollectionPartnerDto | null>(null)
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false)
+  const [mobileView, setMobileView] = useState<"map" | "list">("map")
+  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(false)
+  const mobileMapSectionRef = useRef<HTMLElement | null>(null)
 
-  // Khi mở một cơ sở, đôn dòng đó lên đầu khung danh sách để detail chiếm trọn tầm nhìn
+  const focusMobileMap = useCallback((partnerId?: string) => {
+    if (partnerId) setSelectedId(partnerId)
+    setMobileSheetOpen(false)
+    // Đặt về đầu trang ngay trước khi ẩn danh sách dài để tránh trình duyệt tụt cuộn xuống footer
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      window.scrollTo(0, 0)
+    }
+    setMobileView("map")
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      requestAnimationFrame(() => {
+        const el = mobileMapSectionRef.current
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        const mapBottomDoc = rect.bottom + window.scrollY
+        const usableBottom = window.innerHeight - 72
+        if (mapBottomDoc > usableBottom) {
+          window.scrollTo({
+            top: Math.max(0, rect.top + window.scrollY - 72),
+            behavior: "smooth",
+          })
+        }
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedId) setMobileSheetOpen(false)
+  }, [selectedId])
+
+  // Khoá cuộn nền khi mở sheet khu vực hoặc chi tiết cơ sở trên mobile (< xl)
+  useEffect(() => {
+    if (typeof window === "undefined" || window.innerWidth >= 1280) return
+    if (!showLocationPicker && !mobileSheetOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      setMobileSheetOpen(false)
+      setShowLocationPicker(false)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener("keydown", onKeyDown)
+    }
+  }, [showLocationPicker, mobileSheetOpen])
+
+  // Khi mở một cơ sở trên desktop, đôn dòng đó lên đầu khung danh sách để detail chiếm trọn tầm nhìn
   const listScrollRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!selectedId) return
     const container = listScrollRef.current
-    if (!container) return
+    if (!container || container.scrollHeight <= container.clientHeight) return
     const li = container.querySelector<HTMLLIElement>(`li[data-partner-id="${selectedId}"]`)
     if (!li) return
     const delta = li.getBoundingClientRect().top - container.getBoundingClientRect().top
@@ -311,22 +408,16 @@ export default function MapPage() {
     })
   }, [selectedId])
 
-  // Toạ độ thực sự dùng để vẽ tâm & gửi lên Backend (đã làm mờ lưới ~500m cho GPS, Click-to-Pin và Tìm kiếm)
-  const coords = useMemo(() => {
-    const shouldFuzz = privacyMode && rawAnchor.source !== "preset"
-    const resolved = resolveSearchCoordinates(
-      rawAnchor.rawLat,
-      rawAnchor.rawLng,
-      shouldFuzz,
-    )
-    return {
-      lat: resolved.lat,
-      lng: resolved.lng,
-      isFuzzed: resolved.isFuzzed,
+  // Toạ độ thực sự dùng để vẽ tâm & gửi lên Backend
+  const coords = useMemo(
+    () => ({
+      lat: Number(rawAnchor.rawLat.toFixed(5)),
+      lng: Number(rawAnchor.rawLng.toFixed(5)),
       label: rawAnchor.label,
       source: rawAnchor.source,
-    }
-  }, [rawAnchor, privacyMode])
+    }),
+    [rawAnchor],
+  )
 
   // Tầng 1: Lọc tức thì bộ địa danh nội bộ (0ms, không gọi mạng khi gõ phím)
   const instantPresets = useMemo(() => filterAreaPresets(placeQuery, 6), [placeQuery])
@@ -346,7 +437,7 @@ export default function MapPage() {
     return () => clearTimeout(t)
   }, [keyword])
 
-  // Thao tác Lớp 2: Chấm điểm bất kỳ trên bản đồ (Click-to-Pin) — tự động áp dụng làm mờ ~500m
+  // Thao tác Lớp 2: Chấm điểm bất kỳ trên bản đồ (Click-to-Pin)
   const handleMapPinClick = useCallback((clickedLat: number, clickedLng: number) => {
     setRawAnchor({
       rawLat: clickedLat,
@@ -359,36 +450,22 @@ export default function MapPage() {
   }, [])
 
   // Thao tác Lớp 3: Người dùng chủ động bấm lấy vị trí GPS trình duyệt
-  const requestBrowserGps = useCallback(() => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGpsStatusMsg(
-        "Trình duyệt không hỗ trợ định vị GPS. Bạn có thể chọn khu vực hoặc bấm trực tiếp lên bản đồ.",
-      )
-      return
-    }
+  const requestBrowserGps = useCallback(async () => {
     setLocatingGps(true)
     setGpsStatusMsg("")
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const rawLat = Number(pos.coords.latitude.toFixed(6))
-        const rawLng = Number(pos.coords.longitude.toFixed(6))
-        setRawAnchor({
-          rawLat,
-          rawLng,
-          label: "Khu vực quanh vị trí hiện tại của bạn",
-          source: "gps",
-        })
-        setLocatingGps(false)
-        setShowLocationPicker(false)
-      },
-      () => {
-        setLocatingGps(false)
-        setGpsStatusMsg(
-          "Chưa cấp quyền vị trí GPS. Bạn có thể nhập tên Phường/Quận/Chợ hoặc bấm chọn điểm trên bản đồ.",
-        )
-      },
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 },
-    )
+    const res = await requestBrowserGeolocation(true)
+    setLocatingGps(false)
+    if (res.ok) {
+      setRawAnchor({
+        rawLat: res.lat,
+        rawLng: res.lng,
+        label: "Khu vực quanh vị trí hiện tại của bạn",
+        source: "gps",
+      })
+      setShowLocationPicker(false)
+      return
+    }
+    setGpsStatusMsg(res.message)
   }, [])
 
   // Tầng 2: Chỉ gọi Backend Geocoding Proxy (Nominatim) khi nhấn Enter / nút "Tìm khu vực"
@@ -418,7 +495,7 @@ export default function MapPage() {
     }
   }
 
-  // Truy vấn danh sách cơ sở thu mua gần toạ độ (đã làm mờ nếu bật bảo mật)
+  // Truy vấn danh sách cơ sở thu mua gần toạ độ đã chọn
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
@@ -449,8 +526,20 @@ export default function MapPage() {
         if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") {
           return
         }
-        // Dự phòng khi Backend lỗi kết nối hoặc phản hồi sự cố hệ thống:
-        // Tự động chuyển sang chế độ Offline Demo để hiển thị đầy đủ 4 cơ sở Hòa Lạc và cơ sở lân cận
+        const liveError = hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)
+        if (liveError) {
+          setIsOfflineDemo(false)
+          setPartners([])
+          setFallback(null)
+          setSelectedId(null)
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : "Không thể tải danh sách cơ sở thu mua gần bạn từ máy chủ.",
+          )
+          return
+        }
+        // Dự phòng chỉ dành cho chế độ Offline Demo khi chưa đăng nhập Backend và mất kết nối mạng:
         setIsOfflineDemo(true)
         const filteredOffline = applyOfflineWorkflowToPartners(OFFLINE_PARTNERS)
           .map((p) => ({
@@ -558,16 +647,29 @@ export default function MapPage() {
   }, [radiusKm])
 
   const activePartner = selectedDetail ?? partners.find((p) => p.id === selectedId) ?? null
+  const activePartnerIndex = activePartner
+    ? partners.findIndex((p) => p.id === activePartner.id)
+    : -1
+  const activePartnerPrice = useMemo(
+    () => (activePartner ? getPartnerPriceSummary(activePartner, category) : null),
+    [activePartner, category],
+  )
+  const mobileExpandedRadius =
+    fallback?.suggestedExpandedRadiusKm && fallback.suggestedExpandedRadiusKm > radiusKm
+      ? fallback.suggestedExpandedRadiusKm
+      : Math.min(50, Math.round(radiusKm * 2.5))
 
   const handoverUrl = useMemo(() => {
-    if (!activePartner) return "/user/handover"
     const p = new URLSearchParams()
-    p.set("partnerId", activePartner.id)
-    p.set("partnerName", activePartner.facilityName)
+    p.set("newHandover", "1")
+    if (activePartner) {
+      p.set("partnerId", activePartner.id)
+      p.set("partnerName", activePartner.facilityName)
+    }
     if (category) {
       p.set("waste", getCategoryMeta(category).handoverWasteId)
     }
-    return `/user/handover?${p.toString()}`
+    return `/chat?${p.toString()}`
   }, [activePartner, category])
 
   const chatUrl = useMemo(() => {
@@ -580,24 +682,120 @@ export default function MapPage() {
   }, [activePartner])
 
   const coordinateSourceLabel = useMemo(() => {
-    if (coords.isFuzzed) {
-      return "Đã làm mờ vị trí (~500m)"
-    }
-    if (coords.source === "gps") return "Định vị GPS chính xác"
+    if (coords.source === "gps") return "Định vị GPS hiện tại"
     if (coords.source === "pin") return "Điểm chấm trên bản đồ"
+    if (coords.source === "search") return "Địa danh tìm kiếm"
     return "Toạ độ khu vực chung"
-  }, [coords.isFuzzed, coords.source])
+  }, [coords.source])
 
   return (
-    <div className="flex flex-col gap-3 p-3 md:p-4 xl:h-[calc(100dvh-76px)] xl:flex-row">
-      {/* Cột trái: khung bản đồ tương tác + tra cứu khu vực + bảo mật vị trí ~500m */}
-      <section className="relative flex h-[460px] shrink-0 flex-col overflow-clip rounded-2xl border border-line bg-surface-3 sm:h-[520px] xl:h-full xl:min-h-[520px] xl:flex-1">
+    <div className="flex flex-col gap-2 p-2.5 sm:gap-2.5 sm:p-3 md:p-4 xl:h-[calc(100dvh-76px)] xl:flex-row xl:gap-3 xl:pb-4">
+      {/* Thanh điều khiển gọn cho Mobile/Tablet (< xl): chọn khu vực, lọc phế liệu 1 hàng, chuyển Bản đồ / Danh sách */}
+      <div className="flex shrink-0 flex-col gap-1.5 rounded-2xl border border-line bg-surface p-2 shadow-2xs xl:hidden">
+        <button
+          type="button"
+          onClick={() => setShowLocationPicker(true)}
+          aria-expanded={showLocationPicker}
+          className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-line bg-surface-2/60 px-2.5 py-1.5 text-left transition-colors active:scale-[0.99] active:bg-surface-2"
+        >
+          <MapPin className="size-4 shrink-0 text-brand" strokeWidth={1.6} aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-ink">{coords.label}</p>
+            <p className="truncate text-xs text-muted">
+              Bán kính {radiusKm} km · {coordinateSourceLabel}
+            </p>
+          </div>
+          <span className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg bg-brand-deep px-2.5 text-[13px] font-semibold text-white">
+            Đổi
+            <ChevronDown className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
+          </span>
+        </button>
+
+        <div
+          role="group"
+          aria-label="Lọc theo loại phế liệu"
+          className="no-scrollbar -mx-0.5 flex items-center gap-1.5 overflow-x-auto px-0.5 py-0.5"
+        >
+          {visibleCategories.map((c) => {
+            const on = category === c.value
+            const short = CATEGORY_SHORT[c.value] ?? c.label.replace(/\s*\(.*\)/, "")
+            return (
+              <button
+                key={c.value || "all"}
+                type="button"
+                onClick={() => changeCategory(c.value)}
+                aria-pressed={on}
+                title={c.label.replace(/\s*\(.*\)/, "")}
+                className={`inline-flex min-h-10 shrink-0 items-center rounded-full border px-3.5 text-[13px] whitespace-nowrap transition-all active:scale-[0.97] ${
+                  on
+                    ? "border-brand-deep bg-brand-deep font-semibold text-white shadow-xs"
+                    : "border-line bg-surface-2/60 font-medium text-body hover:bg-surface-2 hover:text-ink"
+                }`}
+              >
+                {short}
+              </button>
+            )
+          })}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Chế độ xem điểm thu gom"
+          className="grid grid-cols-2 gap-1 rounded-xl border border-line-soft bg-surface-2/80 p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileView === "map"}
+            onClick={() => focusMobileMap()}
+            className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-[13px] transition-all ${
+              mobileView === "map"
+                ? "bg-surface font-semibold text-brand-deep shadow-xs ring-1 ring-black/5"
+                : "font-medium text-body hover:text-ink"
+            }`}
+          >
+            <MapIcon className="size-3.5" strokeWidth={1.7} aria-hidden="true" />
+            Bản đồ
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileView === "list"}
+            onClick={() => setMobileView("list")}
+            className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-[13px] transition-all ${
+              mobileView === "list"
+                ? "bg-surface font-semibold text-brand-deep shadow-xs ring-1 ring-black/5"
+                : "font-medium text-body hover:text-ink"
+            }`}
+          >
+            <List className="size-3.5" strokeWidth={1.7} aria-hidden="true" />
+            Danh sách ({loading ? "…" : partners.length})
+          </button>
+        </div>
+
+        {gpsStatusMsg && (
+          <p
+            role="status"
+            data-message-code="MSG-MTH-02"
+            className="rounded-xl border border-warn/30 bg-warn/5 px-3 py-2 text-sm leading-6 text-warn"
+          >
+            {gpsStatusMsg}
+          </p>
+        )}
+      </div>
+
+      {/* Cột trái: khung bản đồ tương tác + tra cứu khu vực (tỷ lệ dọc trên mobile < xl) */}
+      <section
+        ref={mobileMapSectionRef}
+        className={`relative aspect-[3/4] min-h-[max(480px,calc(100dvh-332px))] w-full shrink-0 flex-col overflow-clip rounded-2xl border border-line bg-surface-3 md:aspect-[4/5] md:min-h-[620px] lg:aspect-auto lg:h-[calc(100dvh-250px)] lg:min-h-[540px] xl:flex xl:h-full xl:min-h-[520px] xl:flex-1 ${
+          mobileView === "map" ? "flex" : "hidden"
+        }`}
+      >
         <div className="relative h-full w-full flex-1">
           <LeafletRecyclerMap
-            centerLat={coords.lat}
-            centerLng={coords.lng}
+            centerLat={rawAnchor.rawLat}
+            centerLng={rawAnchor.rawLng}
             radiusKm={radiusKm}
-            privacyMode={privacyMode}
             source={coords.source}
             partners={partners}
             selectedPartnerId={activePartner?.id ?? null}
@@ -607,41 +805,199 @@ export default function MapPage() {
             onRequestGps={requestBrowserGps}
           />
 
-          {/* Thanh điều khiển gọn trên bản đồ: khu vực, quyền riêng tư và bán kính */}
-          <div className="pointer-events-none absolute inset-x-4 top-4 z-30 flex flex-col gap-2">
+          {/* Nhãn dữ liệu mẫu gọn trên bản đồ mobile khi Backend offline */}
+          {isOfflineDemo && (
+            <span className="pointer-events-none absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/92 px-2.5 py-1 text-xs font-medium text-muted shadow-2xs backdrop-blur-md xl:hidden">
+              <span className="size-1.5 rounded-full bg-warn" />
+              Dữ liệu mẫu
+            </span>
+          )}
+
+          {/* Gợi ý thao tác ngắn trên mobile khi chưa chọn ghim */}
+          {!activePartner && !loading && partners.length > 0 && (
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[calc(100%-4.5rem)] xl:hidden">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/92 px-3 py-1.5 text-xs font-medium text-body shadow-2xs backdrop-blur-md">
+                <span className="size-1.5 shrink-0 rounded-full bg-brand" />
+                <span className="truncate">Chạm ghim số xem giá · Chạm bản đồ dời tâm</span>
+              </span>
+            </div>
+          )}
+
+          {/* Thẻ xem nhanh cơ sở ở đáy bản đồ mobile khi chạm ghim */}
+          {activePartner && !mobileSheetOpen && (
+            <div className="absolute inset-x-3 bottom-3 z-30 rounded-2xl border border-line bg-surface/98 p-3.5 shadow-[0_12px_32px_rgba(15,31,21,0.16)] backdrop-blur-md xl:hidden">
+              <div className="flex items-start gap-2.5">
+                {activePartner.recyclerType === "Individual" ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(true)}
+                    aria-label={`Xem chi tiết ${activePartner.facilityName}`}
+                    className="relative mt-0.5 grid size-14 shrink-0 place-items-center rounded-xl border border-sky-200 bg-sky-50 text-sky-800 focus-visible:outline-2 focus-visible:outline-brand"
+                  >
+                    <User className="size-6" strokeWidth={1.6} aria-hidden="true" />
+                    <span className="absolute top-1 left-1 grid size-5 place-items-center rounded-full bg-brand-deep/90 text-[10px] font-bold tabular-nums text-white ring-1 ring-white/50">
+                      {activePartnerIndex >= 0 ? activePartnerIndex + 1 : "•"}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(true)}
+                    aria-label={`Xem chi tiết và ảnh kho bãi ${activePartner.facilityName}`}
+                    className="group relative mt-0.5 size-14 shrink-0 overflow-hidden rounded-xl border border-line bg-surface-3 ring-1 ring-black/5 focus-visible:outline-2 focus-visible:outline-brand"
+                  >
+                    <img
+                      key={activePartner.id}
+                      src={resolveFacilityPhotoSrc(
+                        activePartner.id,
+                        activePartner.businessPhotoUrls?.[0] ?? activePartner.businessPhotoUrl,
+                        activePartner.facilityName,
+                      )}
+                      alt={`Ảnh thực tế mặt tiền ${activePartner.facilityName}`}
+                      onError={(e) => {
+                        if (e.currentTarget.dataset.fallback) return
+                        e.currentTarget.dataset.fallback = "1"
+                        e.currentTarget.src = resolveFacilityPhotoSrc(
+                          activePartner.id,
+                          null,
+                          activePartner.facilityName,
+                        )
+                      }}
+                      className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <span className="absolute top-1 left-1 grid size-5 place-items-center rounded-full bg-brand-deep/90 text-[10px] font-bold tabular-nums text-white ring-1 ring-white/50">
+                      {activePartnerIndex >= 0 ? activePartnerIndex + 1 : "•"}
+                    </span>
+                  </button>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="truncate text-sm leading-5 font-semibold text-ink">
+                      {activePartner.facilityName}
+                    </p>
+                    {activePartner.hasVerifiedBadge && (
+                      <BadgeCheck
+                        className="size-4 shrink-0 text-brand"
+                        strokeWidth={1.6}
+                        aria-label="Đã xác minh"
+                      />
+                    )}
+                    {activePartner.isFeatured && (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-deep">
+                        Đối tác Pro
+                      </span>
+                    )}
+                    {activePartner.recyclerType === "Individual" && (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                        Thu mua lưu động
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-[13px] leading-5 text-muted">{activePartner.address}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+                    <OnlineStatusBadge online={isPartnerOnline(activePartner)} />
+                    <span className="inline-flex items-center gap-1 font-medium tabular-nums text-ink">
+                      <Clock className="size-3.5 text-muted" strokeWidth={1.5} aria-hidden="true" />
+                      {activePartner.operatingHours || "08:00 - 18:00"}
+                    </span>
+                    <span className="font-semibold tabular-nums text-amber-700">
+                      ★ {(activePartner.averageRating ?? 0).toFixed(1)} ({activePartner.totalReviews ?? 0})
+                    </span>
+                    <span className="font-medium tabular-nums text-ink">
+                      {formatDistance(activePartner.distanceKm)}
+                    </span>
+                  </div>
+                  {activePartnerPrice && (
+                    <p className="mt-1 text-[13px] font-semibold tabular-nums text-brand-deep">
+                      {activePartnerPrice.matchedMat
+                        ? `${activePartnerPrice.matchedMat.categoryName.replace(/\s*\(.*\)/, "")}: ${formatVnd(activePartnerPrice.matchedMat.pricePerKg)}/kg`
+                        : activePartnerPrice.minPrice > 0
+                          ? `từ ${formatVnd(activePartnerPrice.minPrice)}/kg · ${activePartner.materials.length} loại phế liệu`
+                          : `${activePartner.materials.length} loại phế liệu`}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Đóng thẻ xem nhanh"
+                  className="-mt-1 -mr-1 grid size-9 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                >
+                  <X className="size-4" strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(true)}
+                  className="btn-outline min-h-10 rounded-xl px-2 text-[13px] font-semibold min-[360px]:px-3"
+                >
+                  Xem bảng giá
+                </button>
+                <Link
+                  to={chatUrl}
+                  onClick={(e) => {
+                    if (isGuest) {
+                      e.preventDefault()
+                      openAuthPopup("login")
+                    }
+                  }}
+                  className="btn-primary min-h-10 rounded-xl px-2 text-[13px] font-semibold min-[360px]:px-3"
+                >
+                  Nhắn thương lượng
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* Phương án dự phòng gọn trên bản đồ mobile khi không có cơ sở trong bán kính */}
+          {!activePartner && !loading && partners.length === 0 && (
+            <div className="absolute inset-x-3 bottom-3 z-30 rounded-2xl border border-line bg-surface/98 p-3.5 shadow-[0_12px_32px_rgba(15,31,21,0.16)] backdrop-blur-md xl:hidden">
+              <p className="text-sm font-semibold text-ink">
+                Không có cơ sở trong {radiusKm} km
+              </p>
+              <p className="mt-0.5 text-sm leading-6 text-muted">
+                Thử mở rộng bán kính hoặc xem hướng dẫn phân loại.
+              </p>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {radiusKm < 50 && (
+                  <button
+                    type="button"
+                    onClick={() => setRadiusKm(mobileExpandedRadius)}
+                    className="btn-primary min-h-10 flex-1 rounded-xl px-3 text-[13px] font-semibold"
+                  >
+                    Mở rộng {mobileExpandedRadius} km
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMobileView("list")}
+                  className="btn-outline min-h-10 flex-1 rounded-xl px-3 text-[13px] font-semibold"
+                >
+                  Xem hướng dẫn
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Thanh điều khiển gọn trên bản đồ Desktop (xl+): khu vực và bán kính */}
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-30 hidden flex-col gap-2 xl:flex">
             <div className="pointer-events-auto flex flex-wrap items-start gap-2">
               <div className="flex min-w-[280px] flex-1 items-center gap-2.5 rounded-xl border border-line bg-surface/95 px-3 py-2 shadow-sm backdrop-blur-md">
                 <MapPin className="size-4 shrink-0 text-brand" strokeWidth={1.5} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-medium text-ink">{coords.label}</p>
-                  <p className="truncate text-xs text-muted">
-                    {coordinateSourceLabel} · {coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}
+                  <p className="truncate text-sm font-medium text-ink">{coords.label}</p>
+                  <p className="truncate text-[13px] text-muted">
+                    {coordinateSourceLabel} · {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => setPrivacyMode((v) => !v)}
-                  data-message-code="BR-MTH-05"
-                  aria-pressed={privacyMode}
-                  title="Khi bật, toạ độ GPS và điểm bấm bản đồ được làm tròn sang lưới ~500m trước khi gửi đi"
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors ${
-                    privacyMode
-                      ? "border-brand/35 bg-brand/10 text-brand-deep"
-                      : "border-line bg-surface text-muted hover:bg-surface-2"
-                  }`}
-                >
-                  <ShieldCheck className="size-3.5" strokeWidth={1.5} />
-                  <span className="hidden sm:inline">
-                    {privacyMode ? "Ẩn vị trí ~500m" : "Vị trí chính xác"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setShowLocationPicker((v) => !v)}
                   aria-expanded={showLocationPicker}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-brand-deep px-2.5 text-xs font-medium text-white transition-colors hover:bg-brand"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-brand-deep px-3 text-[13px] font-semibold text-white transition-colors hover:bg-brand"
                 >
                   Đổi khu vực
                   <ChevronDown
@@ -656,14 +1012,14 @@ export default function MapPage() {
                 aria-label="Bán kính tìm kiếm"
                 className="flex shrink-0 items-center rounded-xl border border-line bg-surface/95 p-1 shadow-sm backdrop-blur-md"
               >
-                <span className="px-2 text-xs text-muted">Bán kính</span>
+                <span className="px-2 text-[13px] text-muted">Bán kính</span>
                 {radiusChoices.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => setRadiusKm(r)}
                     aria-pressed={radiusKm === r}
-                    className={`h-7 rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
+                    className={`min-h-9 rounded-lg px-2.5 text-[13px] font-semibold tabular-nums transition-colors ${
                       radiusKm === r
                         ? "bg-brand-deep text-white"
                         : "text-ink hover:bg-surface-2"
@@ -675,145 +1031,30 @@ export default function MapPage() {
               </div>
             </div>
 
-            {/* Hộp thoại tra cứu khu vực: gợi ý nội bộ 0ms + Nominatim khi nhấn Enter */}
+            {/* Hộp thoại tra cứu khu vực trên Desktop: gợi ý nội bộ 0ms + Nominatim khi nhấn Enter */}
             {showLocationPicker && (
               <div className="pointer-events-auto max-h-[400px] overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-lg">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="text-[13px] font-medium text-ink">Tra cứu theo khu vực</p>
-                    <p className="mt-0.5 text-xs text-muted">
-                      Gõ tên Quận/Phường để chọn ngay, hoặc nhấn Enter để tìm chợ, đường
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={requestBrowserGps}
-                    disabled={locatingGps}
-                    className="btn-primary h-8 px-3 text-xs"
-                  >
-                    {locatingGps ? "Đang lấy GPS..." : "Dùng GPS hiện tại"}
-                  </button>
-                </div>
-
-                {/* Ô tìm kiếm địa danh (Submit-only cho Nominatim) */}
-                <form onSubmit={handlePlaceSubmit} className="mt-3 flex gap-2">
-                  <div className="relative min-w-0 flex-1">
-                    <Search
-                      className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted"
-                      strokeWidth={1.5}
-                    />
-                    <input
-                      type="search"
-                      value={placeQuery}
-                      onChange={(e) => {
-                        setPlaceQuery(e.target.value)
-                        if (placeSearchNotice) setPlaceSearchNotice("")
-                      }}
-                      placeholder="Phường, Quận, Chợ hoặc Ngã tư"
-                      aria-label="Nhập tên phường, quận, chợ hoặc ngã tư"
-                      className="h-9 w-full rounded-lg border border-sage-line bg-surface pr-3 pl-8 text-xs text-ink placeholder:text-muted focus:border-brand focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={searchingPlaces}
-                    className="btn-outline h-9 shrink-0 px-3 text-xs"
-                  >
-                    {searchingPlaces ? "Đang tìm..." : "Tìm địa danh"}
-                  </button>
-                </form>
-
-                {placeSearchNotice && (
-                  <p className="mt-2 rounded-lg bg-surface-2 px-3 py-2 text-xs text-body">
-                    {placeSearchNotice}
-                  </p>
-                )}
-
-                {/* Kết quả từ Backend Geocoding Proxy (Nominatim / LocationIQ) sau khi nhấn Enter */}
-                {remoteSuggestions.length > 0 && (
-                  <div className="mt-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-ink">Kết quả tra cứu</span>
-                      {placeAttribution && (
-                        <span className="text-[11px] text-muted">{placeAttribution}</span>
-                      )}
-                    </div>
-                    <div className="mt-1.5 divide-y divide-line-soft rounded-lg border border-line">
-                      {remoteSuggestions.map((item) => (
-                        <button
-                          key={item.placeId}
-                          type="button"
-                          onClick={() => {
-                            setRawAnchor({
-                              rawLat: item.latitude,
-                              rawLng: item.longitude,
-                              label: item.shortLabel || item.displayName,
-                              source: "search",
-                            })
-                            setGpsStatusMsg("")
-                            setShowLocationPicker(false)
-                          }}
-                          className="block w-full px-3 py-2 text-left transition-colors hover:bg-surface-2"
-                        >
-                          <span className="block text-xs font-medium text-ink">
-                            {item.shortLabel}
-                          </span>
-                          <span className="block truncate text-[11px] text-muted">
-                            {item.displayName}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Tầng 1: Gợi ý khu vực tức thì (0 HTTP request) */}
-                <div className="mt-3">
-                  <span className="text-xs text-muted">
-                    {placeQuery.trim()
-                      ? `Khu vực gợi ý (${instantPresets.length})`
-                      : "Khu vực phổ biến"}
-                  </span>
-                  {instantPresets.length === 0 ? (
-                    <p className="mt-1.5 rounded-lg border border-dashed border-line px-3 py-2 text-xs text-muted">
-                      Không khớp khu vực có sẵn. Nhấn Enter để tra cứu trên toàn quốc.
-                    </p>
-                  ) : (
-                    <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                      {instantPresets.map((preset) => {
-                        const active =
-                          Math.abs(rawAnchor.rawLat - preset.lat) < 0.001 &&
-                          Math.abs(rawAnchor.rawLng - preset.lng) < 0.001
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              setRawAnchor({
-                                rawLat: preset.lat,
-                                rawLng: preset.lng,
-                                label: preset.address,
-                                source: "preset",
-                              })
-                              setGpsStatusMsg("")
-                              setShowLocationPicker(false)
-                            }}
-                            className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                              active
-                                ? "border-brand/40 bg-brand/10 text-brand-deep"
-                                : "border-line-soft bg-surface hover:bg-surface-2"
-                            }`}
-                          >
-                            <span className="block truncate font-medium">{preset.label}</span>
-                            <span className="block truncate text-[11px] text-muted">
-                              {preset.address}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
+                <LocationPickerBody
+                  placeQuery={placeQuery}
+                  onPlaceQueryChange={(val) => {
+                    setPlaceQuery(val)
+                    if (placeSearchNotice) setPlaceSearchNotice("")
+                  }}
+                  onPlaceSubmit={handlePlaceSubmit}
+                  searchingPlaces={searchingPlaces}
+                  placeSearchNotice={placeSearchNotice}
+                  remoteSuggestions={remoteSuggestions}
+                  placeAttribution={placeAttribution}
+                  instantPresets={instantPresets}
+                  rawAnchor={rawAnchor}
+                  locatingGps={locatingGps}
+                  onRequestGps={requestBrowserGps}
+                  onSelectLocation={(rawLat, rawLng, label, source) => {
+                    setRawAnchor({ rawLat, rawLng, label, source })
+                    setGpsStatusMsg("")
+                    setShowLocationPicker(false)
+                  }}
+                />
               </div>
             )}
 
@@ -821,7 +1062,7 @@ export default function MapPage() {
               <p
                 role="status"
                 data-message-code="MSG-MTH-02"
-                className="pointer-events-auto rounded-xl border border-warn/30 bg-surface px-3 py-2 text-xs text-warn"
+                className="pointer-events-auto rounded-xl border border-warn/30 bg-surface px-3 py-2 text-sm leading-6 text-warn"
               >
                 {gpsStatusMsg}
               </p>
@@ -831,16 +1072,20 @@ export default function MapPage() {
       </section>
 
       {/* Cột phải: danh sách cơ sở đã xác minh, mở rộng tại chỗ để xem bảng giá */}
-      <section className="flex min-h-[580px] w-full shrink-0 flex-col overflow-clip rounded-2xl border border-line bg-surface xl:h-full xl:w-[460px]">
-        <header className="shrink-0 border-b border-line px-5 pt-4 pb-3">
+      <section
+        className={`w-full shrink-0 flex-col overflow-clip rounded-2xl border border-line bg-surface xl:flex xl:h-full xl:w-[460px] ${
+          mobileView === "list" ? "flex" : "hidden"
+        }`}
+      >
+        <header className="shrink-0 border-b border-line px-4 pt-3.5 pb-3 xl:px-5 xl:pt-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h1 className="text-[19px] leading-6 font-semibold text-ink">
+              <h1 className="text-lg leading-6 font-semibold text-ink xl:text-[19px]">
                 Cơ sở thu mua gần bạn
               </h1>
-              <p className="mt-1 text-xs text-muted">Đã xác minh và đang mở cửa nhận đơn</p>
+              <p className="mt-0.5 text-sm leading-5 text-muted xl:mt-1">Đã xác minh và đang mở cửa nhận đơn</p>
             </div>
-            <span className="shrink-0 pt-0.5 text-xs tabular-nums text-muted">
+            <span className="shrink-0 pt-0.5 text-[13px] tabular-nums text-muted">
               {loading ? "Đang tìm" : `${partners.length} cơ sở`}
             </span>
           </div>
@@ -848,9 +1093,9 @@ export default function MapPage() {
           <div
             role="group"
             aria-label="Lọc theo loại phế liệu"
-            className="mt-2.5 grid grid-cols-6 gap-1"
+            className="mt-2.5 hidden flex-wrap gap-1.5 xl:flex"
           >
-            {DISCOVERY_CATEGORIES.map((c) => {
+            {visibleCategories.map((c) => {
               const on = category === c.value
               const short = CATEGORY_SHORT[c.value] ?? c.label.replace(/\s*\(.*\)/, "")
               return (
@@ -860,7 +1105,7 @@ export default function MapPage() {
                   onClick={() => changeCategory(c.value)}
                   aria-pressed={on}
                   title={c.label.replace(/\s*\(.*\)/, "")}
-                  className={`h-7 truncate rounded-lg px-1 text-[11px] transition-colors ${
+                  className={`min-h-9 flex-1 min-w-[64px] truncate rounded-lg px-2 text-[13px] transition-colors ${
                     on
                       ? "bg-brand-deep font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
                       : "font-medium text-body hover:bg-surface-2 hover:text-ink"
@@ -872,10 +1117,10 @@ export default function MapPage() {
             })}
           </div>
 
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2.5 flex flex-col gap-2 sm:flex-row xl:mt-2">
             <div className="relative min-w-0 flex-1">
               <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted"
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
                 strokeWidth={1.5}
               />
               <input
@@ -884,7 +1129,7 @@ export default function MapPage() {
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="Tên cơ sở hoặc đường, quận"
                 aria-label="Lọc tên cơ sở hoặc địa chỉ"
-                className="h-9 w-full rounded-lg border border-sage-line bg-surface pr-3 pl-8 text-xs text-ink placeholder:text-muted focus:border-brand focus:outline-none"
+                className="min-h-11 w-full rounded-xl border border-sage-line bg-surface pr-3 pl-9 text-base text-ink placeholder:text-muted focus:border-brand focus:outline-none sm:text-[15px]"
               />
             </div>
             <select
@@ -892,7 +1137,7 @@ export default function MapPage() {
               value={!category && sortBy === "price_desc" ? "distance" : sortBy}
               onChange={(e) => setSortBy(e.target.value as RecyclerSortBy)}
               title="Chọn tiêu chí sắp xếp"
-              className="h-9 shrink-0 rounded-lg border border-sage-line bg-surface px-2.5 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+              className="min-h-11 shrink-0 rounded-xl border border-sage-line bg-surface px-3 text-base font-medium text-ink focus:border-brand focus:outline-none sm:text-[15px]"
             >
               <option value="distance">Gần nhất</option>
               <option value="rating_desc">Đánh giá cao nhất</option>
@@ -901,18 +1146,18 @@ export default function MapPage() {
           </div>
 
           {isOfflineDemo && (
-            <p className="mt-2 flex items-center gap-2 text-[11px] text-muted">
+            <p className="mt-2 flex items-center gap-2 text-xs text-muted">
               <span className="size-1.5 rounded-full bg-warn" />
               Đang hiển thị dữ liệu mẫu vì máy chủ chưa phản hồi
             </p>
           )}
         </header>
 
-        <div ref={listScrollRef} className="flex-1 overflow-y-auto">
+        <div ref={listScrollRef} className="xl:flex-1 xl:overflow-y-auto">
           {errorMsg && (
             <div
               role="alert"
-              className="m-4 rounded-xl border border-warn/30 bg-warn/5 p-3.5 text-xs leading-5 text-warn"
+              className="m-4 rounded-xl border border-warn/30 bg-warn/5 p-3.5 text-sm leading-6 text-warn"
             >
               {errorMsg}
             </div>
@@ -941,13 +1186,7 @@ export default function MapPage() {
             <ul className="divide-y divide-line-soft">
               {partners.map((p, index) => {
                 const isSelected = p.id === activePartner?.id
-                const matchedMat = category
-                  ? p.materials.find((m) => m.categoryCode.toLowerCase() === category)
-                  : undefined
-                const minPrice =
-                  p.materials.length > 0
-                    ? Math.min(...p.materials.map((m) => m.pricePerKg))
-                    : 0
+                const { matchedMat, minPrice } = getPartnerPriceSummary(p, category)
 
                 return (
                   <li
@@ -967,7 +1206,7 @@ export default function MapPage() {
                         setSelectedId((prev) => (prev === p.id ? null : p.id))
                       }
                       aria-expanded={isSelected}
-                      className="w-full px-5 py-3 text-left transition-colors hover:bg-mint/10"
+                      className="w-full px-4 py-3.5 text-left transition-colors hover:bg-mint/10 xl:px-5 xl:py-3"
                     >
                       <div className="flex items-start gap-3">
                         <span
@@ -983,8 +1222,8 @@ export default function MapPage() {
                         </span>
 
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm leading-5 font-semibold text-ink">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 xl:flex-nowrap">
+                            <span className="line-clamp-2 text-sm leading-5 font-semibold text-ink xl:line-clamp-none xl:truncate">
                               {p.facilityName}
                             </span>
                             {p.hasVerifiedBadge && (
@@ -1015,10 +1254,21 @@ export default function MapPage() {
                                 />
                               </span>
                             )}
+                            {p.recyclerType === "Individual" && (
+                              <span className="inline-flex shrink-0 items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                                Thu mua lưu động
+                              </span>
+                            )}
                           </div>
-                          <p className="mt-0.5 truncate text-xs text-muted">{p.address}</p>
+                          <p className="mt-0.5 truncate text-[13px] leading-5 text-muted">{p.address}</p>
 
-                          <dl className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
+                          <dl className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+                            <div className="inline-flex items-center">
+                              <dt className="sr-only">Trạng thái hoạt động</dt>
+                              <dd>
+                                <OnlineStatusBadge online={isPartnerOnline(p)} />
+                              </dd>
+                            </div>
                             <div className="inline-flex items-center gap-1 font-semibold tabular-nums text-amber-700">
                               <dt className="sr-only">Đánh giá</dt>
                               <dd>
@@ -1050,7 +1300,7 @@ export default function MapPage() {
                           </dl>
 
                           {matchedMat ? (
-                            <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] font-semibold text-brand-deep">
+                            <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-semibold text-brand-deep">
                               <Tag
                                 className="size-3.5"
                                 strokeWidth={1.5}
@@ -1062,7 +1312,7 @@ export default function MapPage() {
                               </span>
                             </p>
                           ) : (
-                            <p className="mt-1.5 text-[12px]">
+                            <p className="mt-1.5 text-sm">
                               {minPrice > 0 ? (
                                 <>
                                   <span className="font-semibold tabular-nums text-ink">
@@ -1099,6 +1349,7 @@ export default function MapPage() {
                         loadingDetail={loadingDetail}
                         handoverUrl={handoverUrl}
                         chatUrl={chatUrl}
+                        onFocusOnMap={() => focusMobileMap(p.id)}
                       />
                     )}
                   </li>
@@ -1108,11 +1359,180 @@ export default function MapPage() {
           )}
         </div>
       </section>
+
+      {/* Bottom Sheet chọn khu vực & bán kính trên Mobile/Tablet (< xl) */}
+      {showLocationPicker && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chọn khu vực và bán kính tìm kiếm"
+          onClick={() => setShowLocationPicker(false)}
+          className="fixed inset-0 z-50 flex items-end bg-ink/45 backdrop-blur-[2px] xl:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-line bg-surface p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between gap-3 border-b border-line-soft pb-3">
+              <div>
+                <h2 className="text-base font-semibold text-ink">Khu vực &amp; Bán kính</h2>
+                <p className="text-[13px] text-muted">
+                  {coordinateSourceLabel} · {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationPicker(false)}
+                aria-label="Đóng bảng chọn khu vực"
+                className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-body transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <X className="size-4" strokeWidth={1.7} aria-hidden="true" />
+              </button>
+            </div>
+
+            <LocationPickerBody
+              placeQuery={placeQuery}
+              onPlaceQueryChange={(val) => {
+                setPlaceQuery(val)
+                if (placeSearchNotice) setPlaceSearchNotice("")
+              }}
+              onPlaceSubmit={handlePlaceSubmit}
+              searchingPlaces={searchingPlaces}
+              placeSearchNotice={placeSearchNotice}
+              remoteSuggestions={remoteSuggestions}
+              placeAttribution={placeAttribution}
+              instantPresets={instantPresets}
+              rawAnchor={rawAnchor}
+              locatingGps={locatingGps}
+              onRequestGps={requestBrowserGps}
+              onSelectLocation={(rawLat, rawLng, label, source) => {
+                setRawAnchor({ rawLat, rawLng, label, source })
+                setGpsStatusMsg("")
+                setShowLocationPicker(false)
+              }}
+              mobileExtras={
+                <div className="mb-4 flex flex-col gap-3">
+                  <div>
+                    <p className="mb-1.5 text-sm font-semibold text-ink">Bán kính tìm kiếm</p>
+                    <div role="group" aria-label="Bán kính tìm kiếm" className="grid grid-cols-4 gap-2">
+                      {radiusChoices.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRadiusKm(r)}
+                          aria-pressed={radiusKm === r}
+                          className={`min-h-11 rounded-xl border text-sm font-semibold tabular-nums transition-colors ${
+                            radiusKm === r
+                              ? "border-brand-deep bg-brand-deep text-white shadow-xs"
+                              : "border-line bg-surface text-ink hover:bg-surface-2"
+                          }`}
+                        >
+                          {r} km
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet chi tiết bảng giá & đặt lịch khi mở từ ghim bản đồ Mobile */}
+      {mobileSheetOpen && activePartner && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Chi tiết ${activePartner.facilityName}`}
+          onClick={() => setMobileSheetOpen(false)}
+          className="fixed inset-0 z-50 flex items-end bg-ink/45 backdrop-blur-[2px] xl:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[86dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-line bg-surface pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+          >
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-line bg-surface/95 px-4 py-3 backdrop-blur-md">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-brand-deep text-[11px] font-semibold tabular-nums text-white">
+                  {activePartnerIndex >= 0 ? activePartnerIndex + 1 : "•"}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h2 className="text-sm leading-5 font-semibold text-ink">
+                      {activePartner.facilityName}
+                    </h2>
+                    {activePartner.hasVerifiedBadge && (
+                      <BadgeCheck className="size-4 shrink-0 text-brand" strokeWidth={1.6} aria-label="Đã xác minh" />
+                    )}
+                    {activePartner.isFeatured && (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand-deep">
+                        Đối tác Pro
+                      </span>
+                    )}
+                    {activePartner.recyclerType === "Individual" && (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                        Thu mua lưu động
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                    <OnlineStatusBadge online={isPartnerOnline(activePartner)} />
+                    <span className="inline-flex items-center gap-1 font-medium tabular-nums text-ink">
+                      <Clock className="size-3.5 text-muted" strokeWidth={1.5} aria-hidden="true" />
+                      {activePartner.operatingHours || "08:00 - 18:00"}
+                    </span>
+                    <span className="font-semibold tabular-nums text-amber-700">
+                      ★ {(activePartner.averageRating ?? 0).toFixed(1)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Đóng chi tiết cơ sở"
+                className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-body transition-colors hover:bg-surface-2 hover:text-ink"
+              >
+                <X className="size-4" strokeWidth={1.7} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="pt-2">
+              <PartnerDetail
+                partner={activePartner}
+                highlightedCategory={category}
+                loadingDetail={loadingDetail}
+                handoverUrl={handoverUrl}
+                chatUrl={chatUrl}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 /* ---------------------------------------------------------------- Chi tiết cơ sở & bảng giá */
+
+function OnlineStatusBadge({ online }: { online: boolean }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+        online
+          ? "border-brand/25 bg-brand/10 text-brand-deep"
+          : "border-line bg-surface-2 text-muted"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`size-1.5 rounded-full ${online ? "bg-brand" : "bg-muted"}`}
+      />
+      {online ? "Đang online" : "Offline"}
+    </span>
+  )
+}
 
 function PartnerDetail({
   partner,
@@ -1120,21 +1540,31 @@ function PartnerDetail({
   loadingDetail,
   handoverUrl,
   chatUrl,
+  onFocusOnMap,
 }: {
   partner: CollectionPartnerDto
   highlightedCategory: "" | DiscoverableCategory
   loadingDetail: boolean
   handoverUrl: string
   chatUrl: string
+  onFocusOnMap?: () => void
 }) {
+  const session = useSession()
+  const isGuest = !session && !isSsrSmokeTest()
   const [reviewsSummary, setReviewsSummary] = useState<RecyclerReviewsSummaryDto | null>(null)
   const [reportBusyId, setReportBusyId] = useState<string | null>(null)
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null)
+  const [reportReason, setReportReason] = useState("")
+  const [reportErr, setReportErr] = useState("")
   const [reportFlash, setReportFlash] = useState("")
 
   useEffect(() => {
     const controller = new AbortController()
     setReviewsSummary(null)
     setReportFlash("")
+    setReportingReviewId(null)
+    setReportReason("")
+    setReportErr("")
     void fetchRecyclerReviews(partner.id, { pageSize: 4 }, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted && res.success && res.data) {
@@ -1145,16 +1575,39 @@ function PartnerDetail({
     return () => controller.abort()
   }, [partner.id])
 
-  const handleReportReview = async (reviewId: string) => {
-    const reason = window.prompt("Nhập lý do báo cáo đánh giá vi phạm (tối thiểu 5 ký tự):")
-    if (!reason || reason.trim().length < 5) return
+  const openReportForm = (reviewId: string) => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
+    setReportingReviewId((prev) => (prev === reviewId ? null : reviewId))
+    setReportReason("")
+    setReportErr("")
+    setReportFlash("")
+  }
+
+  const submitReportReview = async (e: React.FormEvent, reviewId: string) => {
+    e.preventDefault()
+    if (reportBusyId) return
+    const clean = reportReason.trim()
+    if (clean.length < 5) {
+      setReportErr("Lý do báo cáo đánh giá vi phạm cần tối thiểu 5 ký tự.")
+      return
+    }
+    if (clean.length > 500) {
+      setReportErr("Lý do báo cáo đánh giá không được vượt quá 500 ký tự.")
+      return
+    }
     setReportBusyId(reviewId)
+    setReportErr("")
     setReportFlash("")
     try {
-      await reportReview(reviewId, reason.trim())
+      await reportReview(reviewId, clean)
       setReportFlash("Đã gửi báo cáo vi phạm đánh giá tới nhân viên kiểm duyệt.")
+      setReportingReviewId(null)
+      setReportReason("")
     } catch (err) {
-      setReportFlash(
+      setReportErr(
         err instanceof ApiError ? err.message : "Vui lòng đăng nhập để báo cáo đánh giá vi phạm.",
       )
     } finally {
@@ -1163,36 +1616,119 @@ function PartnerDetail({
   }
 
   return (
-    <div className="pr-5 pb-4 pl-14">
+    <div className="px-4 pb-4 xl:pr-5 xl:pl-14">
       <div className="border-t border-line-soft pt-3">
-        {(partner.description || partner.representativeName || partner.contactPhone) && (
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5">
+        {partner.recyclerType === "Individual" ? (
+          <div className="mb-3.5 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs leading-5 text-sky-950">
+            <strong className="font-semibold">Người thu mua lưu động (Cá nhân):</strong> Hoạt động thu gom tận nơi bằng xe cá nhân, được miễn Giấy phép ĐKKD và kho bãi cố định theo Nghị định 39/2007/NĐ-CP. Đã xác thực CCCD 2 mặt.
+          </div>
+        ) : (
+          <FacilityPhotoCard
+            facilityName={partner.facilityName}
+            address={partner.address}
+            photoUrl={partner.businessPhotoUrl}
+            photoUrls={partner.businessPhotoUrls}
+            partnerKey={partner.id}
+            variant="detail"
+            className="mb-3.5"
+          />
+        )}
+
+        {/* Khối Vị trí cơ sở: rộng 100%, hiển thị trọn vẹn địa chỉ và khoảng cách trên mobile lẫn desktop */}
+        <div className="rounded-xl border border-line bg-surface-2/65 p-3">
+          <div className="flex items-start gap-2.5">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-brand/20 bg-brand/10 text-brand-deep"
+            >
+              <MapPin className="size-3.5" strokeWidth={1.7} />
+            </span>
             <div className="min-w-0 flex-1">
-              {partner.description && (
-                <p className="text-xs leading-5 text-body">{partner.description}</p>
-              )}
-              {partner.representativeName && (
-                <p className="mt-0.5 text-[11px] text-muted">
-                  Đại diện: {partner.representativeName}
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="text-xs font-semibold tracking-wide text-brand-deep uppercase">
+                  Vị trí cơ sở
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-xs font-semibold tabular-nums text-ink">
+                  <Navigation className="size-3 text-brand" strokeWidth={1.6} aria-hidden="true" />
+                  {formatDistance(partner.distanceKm)}
+                </span>
+              </div>
+              <p className="mt-1 text-sm leading-6 font-medium text-ink [overflow-wrap:anywhere]">
+                {partner.address}
+              </p>
+              {onFocusOnMap && (
+                <button
+                  type="button"
+                  onClick={onFocusOnMap}
+                  className="mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-[13px] font-semibold text-brand-deep transition-colors hover:bg-surface-2 xl:hidden"
+                >
+                  <MapPin className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                  Xem trên bản đồ
+                </button>
               )}
             </div>
-            {partner.contactPhone && (
-              <a
-                href={`tel:${partner.contactPhone}`}
-                title={`Gọi ${partner.contactPhone}`}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-2"
+          </div>
+        </div>
+
+        {(partner.description || partner.representativeName || partner.contactPhone) && (
+          <div className="mt-2.5 flex flex-col gap-2.5 rounded-xl border border-line bg-white p-3">
+            {partner.description && (
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-muted uppercase">
+                  Giới thiệu cơ sở
+                </p>
+                <p className="mt-1 text-sm leading-6 text-body [overflow-wrap:anywhere]">
+                  {partner.description}
+                </p>
+              </div>
+            )}
+            {(partner.representativeName || partner.contactPhone) && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 ${
+                  partner.description ? "border-t border-line-soft pt-2.5" : ""
+                }`}
               >
-                <Phone className="size-3.5" strokeWidth={1.5} />
-                {partner.contactPhone}
-              </a>
+                {partner.representativeName && (
+                  <p className="inline-flex min-w-0 items-center gap-1.5 text-sm text-muted">
+                    <User className="size-3.5 shrink-0 text-brand" strokeWidth={1.6} aria-hidden="true" />
+                    <span className="[overflow-wrap:anywhere]">
+                      Đại diện:{" "}
+                      <strong className="font-semibold text-ink">
+                        {partner.representativeName}
+                      </strong>
+                    </span>
+                  </p>
+                )}
+                {partner.contactPhone && (
+                  isGuest ? (
+                    <button
+                      type="button"
+                      onClick={() => openAuthPopup("login")}
+                      title="Đăng nhập để xem đầy đủ và liên hệ cơ sở thu mua"
+                      className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-2 min-[430px]:w-auto sm:min-h-9"
+                    >
+                      <Phone className="size-3.5 shrink-0 text-brand" strokeWidth={1.6} />
+                      <span>{maskPhoneForGuest(partner.contactPhone)} · Đăng nhập</span>
+                    </button>
+                  ) : (
+                    <a
+                      href={`tel:${partner.contactPhone}`}
+                      title={`Gọi ${partner.contactPhone}`}
+                      className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-2 min-[430px]:w-auto sm:min-h-9"
+                    >
+                      <Phone className="size-3.5 shrink-0 text-brand" strokeWidth={1.6} />
+                      <span className="tabular-nums">{partner.contactPhone}</span>
+                    </a>
+                  )
+                )}
+              </div>
             )}
           </div>
         )}
         <div className="mt-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-ink">Bảng giá thu mua</p>
-            {loadingDetail && <span className="text-[11px] text-muted">Đang cập nhật</span>}
+            <p className="text-sm font-semibold text-ink">Bảng giá thu mua</p>
+            {loadingDetail && <span className="text-xs text-muted">Đang cập nhật</span>}
           </div>
 
           <ul className="mt-1">
@@ -1209,19 +1745,19 @@ function PartnerDetail({
                 >
                   <div className="min-w-0">
                     <p
-                      className={`text-[13px] ${
+                      className={`text-sm ${
                         isHighlighted ? "font-semibold text-ink" : "font-medium text-ink"
                       }`}
                     >
                       {m.categoryName.replace(/\s*\(.*\)/, "")}
                     </p>
-                    <p className="mt-0.5 truncate text-[11px] text-muted">
+                    <p className="mt-0.5 truncate text-[13px] text-muted">
                       Tối thiểu {m.minimumQuantityKg} kg
                       {m.collectionConditions ? ` · ${m.collectionConditions}` : ""}
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 text-[13px] font-semibold tabular-nums ${
+                    className={`shrink-0 text-sm font-semibold tabular-nums ${
                       isHighlighted ? "text-brand-deep" : "text-ink"
                     }`}
                   >
@@ -1233,19 +1769,37 @@ function PartnerDetail({
           </ul>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <Link to={handoverUrl} className="btn-primary h-9 rounded-lg px-3 text-xs">
+        <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+          <Link
+            to={handoverUrl}
+            onClick={(e) => {
+              if (isGuest) {
+                e.preventDefault()
+                openAuthPopup("login")
+              }
+            }}
+            className="btn-primary min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+          >
             Đặt lịch bàn giao
           </Link>
-          <Link to={chatUrl} className="btn-outline h-9 rounded-lg px-3 text-xs">
+          <Link
+            to={chatUrl}
+            onClick={(e) => {
+              if (isGuest) {
+                e.preventDefault()
+                openAuthPopup("login")
+              }
+            }}
+            className="btn-outline min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+          >
             Nhắn thương lượng
           </Link>
         </div>
       </div>
 
-      <div className="border-t border-line-soft pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-bold tracking-wide text-ink uppercase">
+      <div className="mt-3 border-t border-line-soft pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold tracking-wide text-ink uppercase">
             Đánh giá từ người dân (U-10)
           </h3>
           <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
@@ -1255,7 +1809,7 @@ function PartnerDetail({
         </div>
 
         {reportFlash && (
-          <p className="mt-2 rounded-lg bg-surface px-2.5 py-1.5 text-[11px] font-medium text-brand-deep">
+          <p role="status" className="mt-2 rounded-lg bg-surface px-2.5 py-1.5 text-sm leading-6 font-medium text-brand-deep">
             {reportFlash}
           </p>
         )}
@@ -1263,8 +1817,8 @@ function PartnerDetail({
         {reviewsSummary && reviewsSummary.reviews.items.length > 0 ? (
           <ul className="mt-2 flex flex-col gap-1.5">
             {reviewsSummary.reviews.items.map((rv) => (
-              <li key={rv.reviewId} className="rounded-lg border border-line-soft bg-white p-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
+              <li key={rv.reviewId} className="rounded-lg border border-line-soft bg-white p-2.5 text-sm leading-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-ink">
                     {rv.reviewerDisplayName} ·{" "}
                     <span className="text-amber-700">{"★".repeat(rv.ratingStars)}</span>
@@ -1272,20 +1826,233 @@ function PartnerDetail({
                   <button
                     type="button"
                     disabled={reportBusyId === rv.reviewId}
-                    onClick={() => void handleReportReview(rv.reviewId)}
-                    className="text-[11px] text-muted hover:text-warn hover:underline"
+                    onClick={() => openReportForm(rv.reviewId)}
+                    className="inline-flex min-h-10 items-center rounded-md px-2 text-[13px] font-semibold text-muted hover:text-warn hover:underline sm:min-h-9"
                   >
-                    Báo cáo vi phạm
+                    {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
                   </button>
                 </div>
                 {rv.comment && <p className="mt-1 text-body">{rv.comment}</p>}
+                {reportingReviewId === rv.reviewId && (
+                  <form
+                    noValidate
+                    onSubmit={(e) => void submitReportReview(e, rv.reviewId)}
+                    className="mt-2 flex flex-col gap-2 rounded-lg border border-warn/30 bg-surface-2 p-2.5"
+                  >
+                    <textarea
+                      rows={2}
+                      value={reportReason}
+                      onChange={(e) => {
+                        setReportReason(e.target.value)
+                        setReportErr("")
+                      }}
+                      placeholder="Nhập lý do báo cáo đánh giá vi phạm (5–500 ký tự)..."
+                      className="input min-h-12 h-auto py-2.5 text-base sm:text-[15px]"
+                    />
+                    {reportErr && (
+                      <p role="alert" className="text-sm leading-6 font-medium text-warn">
+                        {reportErr}
+                      </p>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={reportBusyId === rv.reviewId}
+                        className="btn-primary min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
+                      >
+                        {reportBusyId === rv.reviewId ? "Đang gửi..." : "Gửi báo cáo"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportingReviewId(null)
+                          setReportErr("")
+                        }}
+                        className="btn-ghost min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </form>
+                )}
               </li>
             ))}
           </ul>
         ) : (
-          <p className="mt-1.5 text-[11px] text-muted">
+          <p className="mt-1.5 text-sm leading-6 text-muted">
             Chưa có nhận xét nào hiển thị cho cơ sở này.
           </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- Tra cứu khu vực dùng chung Desktop + Mobile Sheet */
+
+function LocationPickerBody({
+  placeQuery,
+  onPlaceQueryChange,
+  onPlaceSubmit,
+  searchingPlaces,
+  placeSearchNotice,
+  remoteSuggestions,
+  placeAttribution,
+  instantPresets,
+  rawAnchor,
+  locatingGps,
+  onRequestGps,
+  onSelectLocation,
+  mobileExtras,
+}: {
+  placeQuery: string
+  onPlaceQueryChange: (val: string) => void
+  onPlaceSubmit: (e: FormEvent) => void
+  searchingPlaces: boolean
+  placeSearchNotice: string
+  remoteSuggestions: GeocodingSuggestionDto[]
+  placeAttribution: string
+  instantPresets: LocationPreset[]
+  rawAnchor: { rawLat: number; rawLng: number }
+  locatingGps: boolean
+  onRequestGps: () => void
+  onSelectLocation: (
+    rawLat: number,
+    rawLng: number,
+    label: string,
+    source: SearchCoordinateSource,
+  ) => void
+  mobileExtras?: ReactNode
+}) {
+  return (
+    <div>
+      {mobileExtras}
+
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold text-ink">Tra cứu theo khu vực</p>
+          <p className="mt-0.5 text-sm leading-6 text-muted">
+            Gõ tên Quận/Phường để chọn ngay, hoặc nhấn Enter để tìm chợ, đường
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRequestGps}
+          disabled={locatingGps}
+          className="btn-primary min-h-10 w-full px-3.5 text-[13px] font-semibold sm:min-h-9 sm:w-auto"
+        >
+          {locatingGps ? "Đang lấy GPS..." : "Dùng GPS hiện tại"}
+        </button>
+      </div>
+
+      {/* Ô tìm kiếm địa danh (Submit-only cho Nominatim) */}
+      <form noValidate onSubmit={onPlaceSubmit} className="mt-3 flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+            strokeWidth={1.5}
+          />
+          <input
+            type="search"
+            value={placeQuery}
+            onChange={(e) => onPlaceQueryChange(e.target.value)}
+            placeholder="Phường, Quận, Chợ hoặc Ngã tư"
+            aria-label="Nhập tên phường, quận, chợ hoặc ngã tư"
+            className="min-h-11 w-full rounded-xl border border-sage-line bg-surface pr-3 pl-9 text-base text-ink placeholder:text-muted focus:border-brand focus:outline-none sm:text-[15px]"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={searchingPlaces}
+          className="btn-outline min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold sm:min-h-9"
+        >
+          {searchingPlaces ? "Đang tìm..." : "Tìm địa danh"}
+        </button>
+      </form>
+
+      {placeSearchNotice && (
+        <p
+          role="alert"
+          className="mt-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm leading-6 font-medium text-warn"
+        >
+          {placeSearchNotice}
+        </p>
+      )}
+
+      {/* Kết quả từ Backend Geocoding Proxy (Nominatim / LocationIQ) sau khi nhấn Enter */}
+      {remoteSuggestions.length > 0 && (
+        <div className="mt-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-ink">Kết quả tra cứu</span>
+            {placeAttribution && (
+              <span className="text-xs text-muted">{placeAttribution}</span>
+            )}
+          </div>
+          <div className="mt-1.5 divide-y divide-line-soft rounded-lg border border-line">
+            {remoteSuggestions.map((item) => (
+              <button
+                key={item.placeId}
+                type="button"
+                onClick={() =>
+                  onSelectLocation(
+                    item.latitude,
+                    item.longitude,
+                    item.shortLabel || item.displayName,
+                    "search",
+                  )
+                }
+                className="block min-h-11 w-full px-3 py-2.5 text-left transition-colors hover:bg-surface-2"
+              >
+                <span className="block text-sm font-medium text-ink">
+                  {item.shortLabel}
+                </span>
+                <span className="block truncate text-[13px] text-muted">
+                  {item.displayName}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Tầng 1: Gợi ý khu vực tức thì (0 HTTP request) */}
+      <div className="mt-3">
+        <span className="text-sm font-medium text-muted">
+          {placeQuery.trim()
+            ? `Khu vực gợi ý (${instantPresets.length})`
+            : "Khu vực phổ biến"}
+        </span>
+        {instantPresets.length === 0 ? (
+          <p className="mt-1.5 rounded-lg border border-dashed border-line px-3 py-2 text-sm leading-6 text-muted">
+            Không khớp khu vực có sẵn. Nhấn Enter để tra cứu trên toàn quốc.
+          </p>
+        ) : (
+          <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+            {instantPresets.map((preset) => {
+              const active =
+                Math.abs(rawAnchor.rawLat - preset.lat) < 0.001 &&
+                Math.abs(rawAnchor.rawLng - preset.lng) < 0.001
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    onSelectLocation(preset.lat, preset.lng, preset.address, "preset")
+                  }
+                  className={`min-h-11 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${
+                    active
+                      ? "border-brand/40 bg-brand/10 text-brand-deep"
+                      : "border-line-soft bg-surface hover:bg-surface-2"
+                  }`}
+                >
+                  <span className="block truncate font-semibold">{preset.label}</span>
+                  <span className="block truncate text-xs text-muted">
+                    {preset.address}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
         )}
       </div>
     </div>
@@ -1307,6 +2074,8 @@ function FallbackPanel({
   onExpandRadius: (r: number) => void
   onClearFilters: () => void
 }) {
+  const session = useSession()
+  const isGuest = !session && !isSsrSmokeTest()
   const expanded =
     fallback?.suggestedExpandedRadiusKm && fallback.suggestedExpandedRadiusKm > radiusKm
       ? fallback.suggestedExpandedRadiusKm
@@ -1321,10 +2090,10 @@ function FallbackPanel({
       className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4"
     >
       <div>
-        <p className="text-sm font-medium text-ink">
+        <p className="text-sm font-semibold text-ink">
           Không có cơ sở trong {radiusKm} km
         </p>
-        <p className="mt-1 text-xs leading-5 text-body">
+        <p className="mt-1 text-sm leading-6 text-body">
           {fallback?.guidanceMessage ||
             "Không tìm thấy cơ sở thu mua rác gần bạn trong bán kính hiện tại. Bạn có thể mở rộng bán kính tìm kiếm hoặc xem hướng dẫn xử lý bên dưới."}
         </p>
@@ -1335,7 +2104,7 @@ function FallbackPanel({
           <button
             type="button"
             onClick={() => onExpandRadius(expanded)}
-            className="btn-primary h-9 px-3.5 text-xs"
+            className="btn-primary min-h-10 px-4 text-sm font-semibold sm:min-h-9"
           >
             Mở rộng lên {expanded} km
           </button>
@@ -1344,7 +2113,7 @@ function FallbackPanel({
           <button
             type="button"
             onClick={onClearFilters}
-            className="btn-ghost h-9 px-3.5 text-xs"
+            className="btn-ghost min-h-10 px-4 text-sm font-semibold sm:min-h-9"
           >
             Xem tất cả loại phế liệu
           </button>
@@ -1352,7 +2121,7 @@ function FallbackPanel({
       </div>
 
       {guide && (
-        <div className="rounded-lg bg-surface-2 p-3.5 text-xs leading-5">
+        <div className="rounded-lg bg-surface-2 p-3.5 text-sm leading-6">
           <p className="font-medium text-ink">
             Thùng rác công cộng cho {guide.categoryName}
           </p>
@@ -1374,12 +2143,21 @@ function FallbackPanel({
       )}
 
       {(fallback?.allowCommunityPickupPost ?? true) && (
-        <div className="rounded-lg border border-line p-3.5 text-xs">
+        <div className="rounded-lg border border-line p-3.5 text-sm leading-6">
           <p className="font-medium text-ink">Đăng yêu cầu chờ đối tác nhận đơn</p>
           <p className="mt-0.5 text-body">
             Bạn vẫn có thể tạo lịch hẹn trước; cơ sở quanh khu vực sẽ nhận thông báo khi mở cửa.
           </p>
-          <Link to="/user/handover" className="btn-outline mt-2.5 h-9 px-3.5 text-xs">
+          <Link
+            to="/chat?newHandover=1"
+            onClick={(e) => {
+              if (isGuest) {
+                e.preventDefault()
+                openAuthPopup("login")
+              }
+            }}
+            className="btn-outline mt-2.5 min-h-10 px-4 text-sm font-semibold sm:min-h-9"
+          >
             Tạo yêu cầu thu gom trước
           </Link>
         </div>

@@ -1,18 +1,21 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { PageHead } from "@/components/Portal"
 import SearchFilterBar from "@/components/SearchFilterBar"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import { getSpendPoints, addSpendPoints, fmt } from "@/data/rewards"
 import {
   careVirtualTree,
   fetchMyUnlockedEcoFacts,
   fetchMyVirtualTree,
   fetchPointWallet,
+  harvestVirtualTree,
   upgradeVirtualTree,
   type EcoFactItemDto,
   type VirtualTreeDto,
 } from "@/lib/gamificationApi"
-import { getSession, hasLiveBackendAuth } from "@/lib/session"
+import { isSsrSmokeTest } from "@/lib/hydration"
+import { openAuthPopup } from "@/lib/popupAuth"
+import { hasLiveBackendAuth, useSession } from "@/lib/session"
 import {
   Droplet,
   Droplets,
@@ -27,7 +30,16 @@ import {
   BookOpen,
 } from "lucide-react"
 
-type TreeStage = "seed" | "sprout" | "sapling" | "mature" | "flowering" | "fruiting"
+import {
+  getDefaultFrameForStage,
+  getEcoFactLevelNumbers,
+  getFrameSrc,
+  saveLiveTreePreview,
+  stageForBackendLevel,
+  STAGES,
+  STORAGE_KEY,
+  type TreeStage,
+} from "@/lib/virtualTree"
 
 interface TreeState {
   stage: TreeStage
@@ -38,50 +50,6 @@ interface TreeState {
   harvestReady: boolean
   fruitsCount: number
   isDead: boolean
-}
-
-const STAGES: { id: TreeStage; name: string; reqExp: number; desc: string }[] = [
-  { id: "seed", name: "Hạt mầm", reqExp: 40, desc: "Hạt mầm vừa gieo xuống lớp đất ẩm, cần tưới nước đều đặn." },
-  { id: "sprout", name: "Chồi non", reqExp: 80, desc: "Chồi non vươn lên đón nắng, bắt đầu cần dinh dưỡng hữu cơ." },
-  { id: "sapling", name: "Cây con", reqExp: 140, desc: "Thân cây cứng cáp dần, đâm chồi nảy lộc và tỏa bóng mát." },
-  { id: "mature", name: "Cây trưởng thành", reqExp: 220, desc: "Cây xanh cổ thụ vững chãi, hấp thụ khí CO2 mỗi ngày." },
-  { id: "flowering", name: "Ra hoa", reqExp: 300, desc: "Những đóa hoa nở rộ báo hiệu mùa quả ngọt sắp đến." },
-  { id: "fruiting", name: "Kết quả ngọt", reqExp: 380, desc: "Cây trĩu quả tái chế! Thu hoạch để nhận thật nhiều EcoLink Coin." },
-]
-
-const STORAGE_KEY = "ecolink:virtual-tree-v1"
-
-function getDefaultFrameForStage(stage: TreeStage): number {
-  switch (stage) {
-    case "seed":
-      return 1
-    case "sprout":
-      return 15
-    case "sapling":
-      return 31
-    case "mature":
-      return 46
-    case "flowering":
-      return 60
-    case "fruiting":
-      return 70
-    default:
-      return 1
-  }
-}
-
-function getFrameSrc(frame: number): string {
-  const safeFrame = Math.max(1, Math.min(70, Math.floor(frame)))
-  return `/assets/tree/tree_frame_${String(safeFrame).padStart(3, "0")}.webp`
-}
-
-function stageForBackendLevel(level: number): TreeStage {
-  if (level <= 1) return "seed"
-  if (level === 2) return "sprout"
-  if (level === 3) return "sapling"
-  if (level === 4) return "mature"
-  if (level === 5) return "flowering"
-  return "fruiting"
 }
 
 function loadInitialState(liveUser: boolean): TreeState {
@@ -124,15 +92,18 @@ function loadInitialState(liveUser: boolean): TreeState {
 }
 
 export default function EcoFactsPage() {
-  const session = getSession()
-  const liveTreeUser = hasLiveBackendAuth() && session?.role === "user"
-  const [tree, setTree] = useState<TreeState>(() => loadInitialState(liveTreeUser))
+  const session = useSession()
+  const isGuest = !session && !isSsrSmokeTest()
+  const hasLiveAuth = hasLiveBackendAuth()
+  const isNonCitizenLiveRole = hasLiveAuth && Boolean(session && session.role !== "user")
+  const liveTreeUser = hasLiveAuth && session?.role === "user"
+  const [tree, setTree] = useState<TreeState>(() => loadInitialState(hasLiveAuth || isGuest))
   const [backendTree, setBackendTree] = useState<VirtualTreeDto | null>(null)
   const [unlockedFacts, setUnlockedFacts] = useState<EcoFactItemDto[]>([])
   const [factSearch, setFactSearch] = useState("")
   const [factLevelFilter, setFactLevelFilter] = useState<number | "all">("all")
   const [factPage, setFactPage] = useState(1)
-  const [factPageSize, setFactPageSize] = useState(6)
+  const factPageSize = FIXED_PAGE_SIZE
   const [selectedFact, setSelectedFact] = useState<EcoFactItemDto | null>(null)
   const [upgradingOfficial, setUpgradingOfficial] = useState(false)
   const [officialMsg, setOfficialMsg] = useState("")
@@ -143,8 +114,28 @@ export default function EcoFactsPage() {
   const [floatingCoins, setFloatingCoins] = useState<{ id: number; amount: number; x: number; y: number }[]>([])
   const [isWatering, setIsWatering] = useState(false)
   const [isFertilizing, setIsFertilizing] = useState(false)
+  const [isHarvesting, setIsHarvesting] = useState(false)
   const [showRewardInfo, setShowRewardInfo] = useState(false)
   const treeContainerRef = useRef<HTMLDivElement>(null)
+
+  const applyBackendTree = (dto: VirtualTreeDto) => {
+    setBackendTree(dto)
+    const userKey = session?.id || session?.name || ""
+    if (userKey) saveLiveTreePreview(userKey, dto)
+    const visualStage = dto.harvestReady ? "fruiting" : stageForBackendLevel(dto.level)
+    setTree((prev) => ({
+      ...prev,
+      stage: visualStage,
+      water: dto.hydrationPercent,
+      exp: dto.careExp,
+      maxExp: dto.maxCareExp > 0 ? dto.maxCareExp : prev.maxExp,
+      coins: dto.walletBalance,
+      harvestReady: dto.harvestReady,
+      fruitsCount: dto.harvestReady ? 5 : 0,
+      isDead: dto.isWilted,
+    }))
+    setCurrentFrame(getDefaultFrameForStage(visualStage))
+  }
 
   const syncOfficialTree = async () => {
     if (!liveTreeUser) return
@@ -158,16 +149,7 @@ export default function EcoFactsPage() {
         setTree((prev) => ({ ...prev, coins: wRes.data.balance }))
       }
       if (tRes.data) {
-        setBackendTree(tRes.data)
-        const nextStage = stageForBackendLevel(tRes.data.level)
-        setTree((prev) => ({
-          ...prev,
-          stage: nextStage,
-          coins: tRes.data.walletBalance,
-          isDead: false,
-          exp: Math.min(prev.maxExp, tRes.data.dailyWaterCount * 15),
-        }))
-        setCurrentFrame(getDefaultFrameForStage(nextStage))
+        applyBackendTree(tRes.data)
       }
       if (fRes.data) setUnlockedFacts(fRes.data)
     } catch {
@@ -180,6 +162,10 @@ export default function EcoFactsPage() {
   }, [liveTreeUser])
 
   const handleOfficialUpgrade = async () => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
     if (!liveTreeUser || upgradingOfficial) return
     setUpgradingOfficial(true)
     setOfficialMsg("")
@@ -187,10 +173,7 @@ export default function EcoFactsPage() {
       const res = await upgradeVirtualTree()
       if (res.data) {
         const t = res.data.tree
-        setBackendTree(t)
-        const nextStage = stageForBackendLevel(t.level)
-        setTree((prev) => ({ ...prev, stage: nextStage, coins: t.walletBalance, isDead: false }))
-        setCurrentFrame(getDefaultFrameForStage(nextStage))
+        applyBackendTree(t)
         setOfficialMsg(
           res.data.unlockedFacts.length > 0
             ? `Cây đã thăng cấp ${t.level} (${t.levelTitle}) và mở ${res.data.unlockedFacts.length} Eco Fact mới!`
@@ -217,11 +200,11 @@ export default function EcoFactsPage() {
 
   // Lưu trạng thái cục bộ chỉ cho chế độ xem thử nghiệm (khi chưa đăng nhập tài khoản thật)
   useEffect(() => {
-    if (liveTreeUser) return
+    if (hasLiveAuth || isGuest) return
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tree))
     } catch {}
-  }, [tree, liveTreeUser])
+  }, [tree, hasLiveAuth, isGuest])
 
   // Đồng bộ số dư điểm tiêu dùng khi có thay đổi từ trang Đổi Thưởng hoặc các tab khác
   useEffect(() => {
@@ -237,7 +220,7 @@ export default function EcoFactsPage() {
 
   // Chu kỳ sinh học: chỉ giảm độ ẩm theo thời gian ở chế độ mô phỏng offline
   useEffect(() => {
-    if (liveTreeUser) return
+    if (hasLiveAuth || isGuest) return
     const timer = setInterval(() => {
       setTree((prev) => {
         if (prev.isDead) return prev
@@ -259,7 +242,7 @@ export default function EcoFactsPage() {
     }, 4500)
 
     return () => clearInterval(timer)
-  }, [liveTreeUser])
+  }, [hasLiveAuth, isGuest])
 
   // Điều khiển animation khung hình theo giai đoạn:
   // - seed: dừng ở frame 1
@@ -310,8 +293,20 @@ export default function EcoFactsPage() {
     return () => clearInterval(timer)
   }, [tree.stage, tree.isDead])
 
-  // Trồng lại cây mới khi cây bị khô héo
+  // Trồng lại / hồi sinh cây khi cây bị khô héo
   const handleReplant = () => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
+    if (liveTreeUser) {
+      void handleWater()
+      return
+    }
+    if (hasLiveAuth) {
+      setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
+      return
+    }
     setCurrentFrame(1)
     setTree((prev) => ({
       ...prev,
@@ -326,7 +321,7 @@ export default function EcoFactsPage() {
   }
 
   // Hiệu ứng rơi coin / điểm tiêu dùng
-  const triggerCoinReward = (amount: number) => {
+  const showFloatingCoins = (amount: number, creditLocal: boolean) => {
     const id = Date.now() + Math.random()
     const x = 40 + Math.random() * 20
     const y = 30 + Math.random() * 20
@@ -335,39 +330,56 @@ export default function EcoFactsPage() {
       setFloatingCoins((prev) => prev.filter((c) => c.id !== id))
     }, 1200)
 
-    // Điểm tiêu dùng đổi thưởng và điểm của EcoFacts là một
-    const newBalance = addSpendPoints(amount)
-    setTree((prev) => ({ ...prev, coins: newBalance }))
+    if (creditLocal) {
+      // Điểm tiêu dùng đổi thưởng và điểm của EcoFacts là một (chế độ xem thử ngoại tuyến)
+      const newBalance = addSpendPoints(amount)
+      setTree((prev) => ({ ...prev, coins: newBalance }))
+    }
   }
 
-  // Hành động 1: Tưới nước
+  const triggerCoinReward = (amount: number) => showFloatingCoins(amount, true)
+
+  // Hành động 1: Tưới nước (+35% ẩm, +10 EXP; chặn khi đã bão hòa >= 95%)
   const handleWater = async () => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
+    if (isNonCitizenLiveRole) {
+      setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
+      return
+    }
     if (isWatering) return
     if (liveTreeUser) {
-      if (backendTree && backendTree.dailyWaterCount >= backendTree.dailyLimit) {
-        setOfficialMsg(`Bạn đã đạt giới hạn chăm sóc cây hôm nay (${backendTree.dailyWaterCount}/${backendTree.dailyLimit} lượt). Quay lại vào ngày mai nhé!`)
-        return
+      if (backendTree) {
+        if (backendTree.dailyWaterCount >= backendTree.dailyLimit) {
+          setOfficialMsg(`Bạn đã tưới cây tối đa ${backendTree.dailyLimit} lần trong ngày hôm nay.`)
+          return
+        }
+        if (backendTree.hydrationPercent >= 95) {
+          setOfficialMsg("Độ ẩm đất đang ở mức bão hòa (≥ 95%), không cần tưới thêm lúc này.")
+          return
+        }
       }
       setIsWatering(true)
       setOfficialMsg("")
       try {
         const res = await careVirtualTree("water")
         if (res.data) {
-          setBackendTree(res.data)
-          setTree((prev) => ({
-            ...prev,
-            water: Math.min(100, prev.water + 30),
-            exp: Math.min(prev.maxExp, prev.exp + 15),
-            coins: res.data.walletBalance,
-            isDead: false,
-          }))
-          setOfficialMsg(`Đã ghi nhận tưới nước (${res.data.dailyWaterCount}/${res.data.dailyLimit} lượt hôm nay).`)
+          applyBackendTree(res.data)
+          setOfficialMsg(res.data.lastCareEffect || res.message || `Đã ghi nhận tưới nước (${res.data.dailyWaterCount}/${res.data.dailyLimit}).`)
         }
       } catch (err) {
-        setOfficialMsg(err instanceof Error ? err.message : "Đã hết lượt chăm sóc cây trong ngày.")
+        setOfficialMsg(err instanceof Error ? err.message : "Không thể tưới nước cho cây lúc này.")
       } finally {
         setTimeout(() => setIsWatering(false), 700)
       }
+      return
+    }
+    if (hasLiveAuth) return
+
+    if (!tree.isDead && tree.water >= 95) {
+      setOfficialMsg("Độ ẩm đất đang ở mức bão hòa (≥ 95%), hãy bón phân hoặc đợi đất thoáng hơn rồi tưới.")
       return
     }
 
@@ -381,7 +393,7 @@ export default function EcoFactsPage() {
     }
 
     setTree((prev) => {
-      const newWater = Math.min(100, prev.water + 30)
+      const newWater = Math.min(100, prev.water + 35)
       const expGain = 10
       const currentStageIdx = STAGES.findIndex((s) => s.id === prev.stage)
       const currentStageDef = STAGES[currentStageIdx]
@@ -421,40 +433,59 @@ export default function EcoFactsPage() {
     setTimeout(() => setIsWatering(false), 900)
   }
 
-  // Hành động 2: Bón phân hữu cơ
+  // Hành động 2: Bón phân hữu cơ (-10% ẩm; +35 EXP tại vùng ẩm vàng 60-90%, ngược lại +25 EXP; yêu cầu >= 30% ẩm)
   const handleFertilize = async () => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
+    if (isNonCitizenLiveRole) {
+      setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
+      return
+    }
     if (isFertilizing || tree.isDead) return
     if (liveTreeUser) {
-      if (backendTree && backendTree.dailyWaterCount >= backendTree.dailyLimit) {
-        setOfficialMsg(`Bạn đã đạt giới hạn chăm sóc cây hôm nay (${backendTree.dailyWaterCount}/${backendTree.dailyLimit} lượt). Quay lại vào ngày mai nhé!`)
-        return
+      if (backendTree) {
+        if (backendTree.hydrationPercent < 30) {
+          setOfficialMsg("Độ ẩm dưới 30% rất dễ xót rễ! Hãy tưới nước đạt tối thiểu 30% trước khi bón phân.")
+          return
+        }
+        if (backendTree.harvestReady) {
+          setOfficialMsg("Cây đã tích đủ EXP và sẵn sàng thu hoạch quả! Hãy hái quả trước khi bón phân tiếp.")
+          return
+        }
+        if (backendTree.dailyFertilizeCount >= backendTree.dailyFertilizeLimit && backendTree.fertilizerPacks <= 0) {
+          setOfficialMsg(`Bạn đã hết ${backendTree.dailyFertilizeLimit} lượt bón phân miễn phí hôm nay và chưa còn túi phân hữu cơ dự trữ.`)
+          return
+        }
       }
       setIsFertilizing(true)
       setOfficialMsg("")
       try {
         const res = await careVirtualTree("fertilize")
         if (res.data) {
-          setBackendTree(res.data)
-          setTree((prev) => ({
-            ...prev,
-            exp: Math.min(prev.maxExp, prev.exp + 25),
-            coins: res.data.walletBalance,
-            isDead: false,
-          }))
-          setOfficialMsg(`Đã ghi nhận bón phân (${res.data.dailyWaterCount}/${res.data.dailyLimit} lượt hôm nay).`)
+          applyBackendTree(res.data)
+          setOfficialMsg(res.data.lastCareEffect || res.message || `Đã ghi nhận bón phân (${res.data.dailyFertilizeCount}/${res.data.dailyFertilizeLimit}).`)
         }
       } catch (err) {
-        setOfficialMsg(err instanceof Error ? err.message : "Đã hết lượt chăm sóc cây trong ngày.")
+        setOfficialMsg(err instanceof Error ? err.message : "Không thể bón phân cho cây lúc này.")
       } finally {
         setTimeout(() => setIsFertilizing(false), 700)
       }
+      return
+    }
+    if (hasLiveAuth) return
+
+    if (tree.water < 30) {
+      setOfficialMsg("Độ ẩm dưới 30% rất dễ xót rễ! Hãy tưới nước trước khi bón phân.")
       return
     }
 
     setIsFertilizing(true)
 
     setTree((prev) => {
-      const expGain = 25
+      const expGain = prev.water >= 60 && prev.water <= 90 ? 35 : 25
+      const nextWater = Math.max(0, prev.water - 10)
       const currentStageIdx = STAGES.findIndex((s) => s.id === prev.stage)
       const currentStageDef = STAGES[currentStageIdx]
 
@@ -479,6 +510,7 @@ export default function EcoFactsPage() {
 
       return {
         ...prev,
+        water: nextWater,
         exp: newExp,
         maxExp: newMax,
         stage: newStage,
@@ -492,8 +524,44 @@ export default function EcoFactsPage() {
   }
 
   // Hành động 3: Thu hoạch quả ngọt
-  // Khi người dùng ấn hái quả: cây trở về frame 46
-  const handleHarvest = () => {
+  // Khi người dùng ấn hái quả (offline: về frame 46; live: nhận Điểm Xanh thật vào ví)
+  const handleHarvest = async () => {
+    if (isGuest) {
+      openAuthPopup("login")
+      return
+    }
+    if (isNonCitizenLiveRole) {
+      setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
+      return
+    }
+    if (liveTreeUser) {
+      if (isHarvesting) return
+      if (backendTree?.isWilted) {
+        setOfficialMsg("Cây đang khô héo (0% ẩm). Hãy tưới nước hồi sinh trước khi thu hoạch.")
+        return
+      }
+      if (!backendTree?.harvestReady) {
+        setOfficialMsg("Chăm sóc đủ thanh EXP để kết quả chín thu hoạch Điểm Xanh, hoặc nâng cấp Cấp cây ở bên dưới.")
+        return
+      }
+      setIsHarvesting(true)
+      setOfficialMsg("")
+      try {
+        const res = await harvestVirtualTree()
+        if (res.data) {
+          applyBackendTree(res.data.tree)
+          if (res.data.pointsAwarded > 0) {
+            showFloatingCoins(res.data.pointsAwarded, false)
+          }
+          setOfficialMsg(res.data.tree.lastCareEffect || res.message || `Thu hoạch thành công +${res.data.pointsAwarded} Điểm Xanh!`)
+        }
+      } catch (err) {
+        setOfficialMsg(err instanceof Error ? err.message : "Không thể thu hoạch lúc này.")
+      } finally {
+        setIsHarvesting(false)
+      }
+      return
+    }
     if (!tree.harvestReady || tree.fruitsCount <= 0) return
 
     const harvestReward = 25
@@ -530,28 +598,44 @@ export default function EcoFactsPage() {
     [filteredFacts, factPage, factPageSize],
   )
 
-  const dailyCareExhausted =
-    Boolean(liveTreeUser && backendTree && backendTree.dailyWaterCount >= backendTree.dailyLimit)
+  const waterDisabled = Boolean(
+    isWatering ||
+      isNonCitizenLiveRole ||
+      (liveTreeUser && backendTree && !backendTree.canWater),
+  )
+  const fertilizeDisabled = Boolean(
+    isFertilizing ||
+      isNonCitizenLiveRole ||
+      tree.isDead ||
+      (liveTreeUser && backendTree && !backendTree.canFertilize),
+  )
 
   const currentStageIndex = STAGES.findIndex((s) => s.id === tree.stage)
   const currentStage = STAGES[currentStageIndex]
 
   return (
-    <div className="page flex flex-col gap-8 py-8">
-      <PageHead title="Virtual Tree · Cây Ảo EcoLink" />
+    <div className="page flex flex-col gap-2.5 py-2.5 sm:gap-5 sm:py-5 lg:gap-8 lg:py-8">
+      <div className="hidden lg:block">
+        <PageHead title="Virtual Tree · Cây Ảo EcoLink" />
+      </div>
+      <div className="flex items-center justify-between gap-2 border-b border-line pb-2 lg:hidden">
+        <h1 className="display text-lg leading-6 sm:text-[22px] sm:leading-7">
+          Virtual Tree · Cây Ảo EcoLink
+        </h1>
+      </div>
 
       {/* KHU VỰC CHÍNH: 2 CỘT CÂN ĐỐI - CÂY ẢO BÊN TRÁI & BẢNG ĐIỀU KHIỂN BÊN PHẢI */}
-      <div className="grid gap-6 lg:grid-cols-2 items-stretch">
+      <div className="grid items-stretch gap-2.5 sm:gap-4 lg:grid-cols-2 lg:gap-6">
         {/* CỘT TRÁI: KHUNG CÂY ẢO CHIẾM TRỌN BORDER NGOÀI */}
         <div
           ref={treeContainerRef}
-          className="relative flex h-full min-h-[480px] w-full items-center justify-center overflow-hidden rounded-3xl border border-line shadow-xs bg-slate-100"
+          className="relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-2xl border border-line bg-slate-100 shadow-xs sm:aspect-[16/10] lg:aspect-auto lg:h-full lg:min-h-[480px] lg:rounded-3xl"
         >
           {/* HÌNH ẢNH CÂY WEBP CHIẾM TOÀN BỘ KHUNG (KHUNG CỦA ẢNH LÀ BORDER NGOÀI LUÔN) */}
           <img
             src={getFrameSrc(currentFrame)}
             alt={`Cây EcoLink - Giai đoạn ${currentStage.name}`}
-            className={`size-full object-cover select-none ${
+            className={`size-full object-cover object-bottom select-none lg:object-center ${
               tree.isDead ? "grayscale contrast-125 opacity-70" : ""
             } ${
               tree.stage === "fruiting" && tree.harvestReady ? "cursor-pointer" : ""
@@ -566,18 +650,19 @@ export default function EcoFactsPage() {
           />
 
           {/* GIAI ĐOẠN VÀ COIN NẰM TRỰC TIẾP TRÊN ẢNH CỦA TREE (z-30 cao hơn lớp phủ z-20) */}
-          <div className="absolute top-4 inset-x-4 flex items-center justify-between z-30 pointer-events-none select-none">
-            <div className="flex items-center gap-2 rounded-full bg-white/75 px-3 py-1.5 backdrop-blur-md shadow-2xs text-slate-800">
-              <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-bold">
-                Giai đoạn: {tree.isDead ? "Héo khô" : currentStage.name}
+          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-30 flex items-center justify-between gap-2 select-none lg:inset-x-4 lg:top-4">
+            <div className="flex min-w-0 max-w-[58%] items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 text-slate-800 shadow-2xs backdrop-blur-md lg:max-w-none lg:gap-2 lg:px-3 lg:py-1.5">
+              <span className="size-2 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="truncate text-[11px] font-bold lg:text-xs">
+                <span className="hidden sm:inline">Giai đoạn: </span>
+                {tree.isDead ? "Héo khô" : currentStage.name}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1.5 backdrop-blur-md shadow-2xs font-bold text-amber-950">
-              <img src="/assets/AI/ecolink-coin.png" alt="Coin" className="size-4.5 object-contain" />
-              <span className="text-sm tabular-nums">{tree.coins.toLocaleString("vi-VN")}</span>
-              <span className="text-xs font-semibold text-amber-800">Coin</span>
+            <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/85 px-2.5 py-1 font-bold text-amber-950 shadow-2xs backdrop-blur-md lg:px-3 lg:py-1.5">
+              <img src="/assets/AI/ecolink-coin.png" alt="Coin" className="size-4 object-contain lg:size-4.5" />
+              <span className="text-xs tabular-nums lg:text-sm">{tree.coins.toLocaleString("vi-VN")}</span>
+              <span className="text-[11px] font-semibold text-amber-800 lg:text-xs">Coin</span>
             </div>
           </div>
 
@@ -626,185 +711,332 @@ export default function EcoFactsPage() {
           )}
         </div>
 
-        {/* CỘT PHẢI: BẢNG CHỈ SỐ SINH TRƯỞNG & ĐIỀU KIỆN SỐNG CÂN ĐỐI */}
-        <div className="flex h-full flex-col justify-between rounded-3xl border border-line bg-white p-6 shadow-xs min-h-[480px]">
+        {/* CỘT PHẢI: BẢNG CHỈ SỐ SINH TRƯỞNG & ĐIỀU KIỂN CHĂM SÓC */}
+        <div className="flex h-full flex-col justify-between rounded-2xl border border-line bg-white p-3.5 shadow-xs sm:p-5 lg:min-h-[480px] lg:rounded-3xl lg:p-6">
           <div>
             {/* TIÊU ĐỀ KÈM ICON INFO TRÒN THAY THẾ CHO PHẦN CƠ CHẾ TẶNG */}
-            <div className="flex items-start gap-3">
-              <div className="relative shrink-0 mt-0.5">
+            <div className="flex items-center gap-2 lg:items-start lg:gap-3">
+              <div className="relative -ml-1.5 shrink-0 lg:mt-0.5 lg:ml-0">
                 <button
                   type="button"
                   onClick={() => setShowRewardInfo((prev) => !prev)}
-                  onMouseEnter={() => setShowRewardInfo(true)}
-                  className="flex size-7 items-center justify-center rounded-full text-muted hover:text-brand hover:bg-brand/10 transition-colors cursor-pointer"
+                  onMouseEnter={() => {
+                    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+                      setShowRewardInfo(true)
+                    }
+                  }}
+                  className="flex size-9 items-center justify-center rounded-full text-muted transition-colors hover:bg-brand/10 hover:text-brand cursor-pointer lg:size-7"
                   title="Xem cơ chế nhận EcoLink Coin"
                   aria-label="Xem cơ chế nhận EcoLink Coin"
+                  aria-expanded={showRewardInfo}
                 >
                   <Info className="size-4.5" />
                 </button>
 
-                {/* Popover cơ chế nhận thưởng */}
+                {/* Popover cơ chế nhận thưởng: Bottom Sheet trên mobile (< sm), popover nổi trên desktop */}
                 {showRewardInfo && (
-                  <div
-                    onMouseLeave={() => setShowRewardInfo(false)}
-                    className="absolute left-0 top-9 z-30 w-72 rounded-2xl border border-line bg-white p-4 shadow-xl text-xs leading-relaxed animate-in fade-in zoom-in-95 duration-150"
-                  >
-                    <div className="flex items-center justify-between pb-2 border-b border-line-soft font-bold text-ink">
-                      <span>Cơ chế tặng EcoLink Coin</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowRewardInfo(false)}
-                        className="text-muted hover:text-ink text-sm font-bold cursor-pointer"
-                      >
-                        <X className="size-4" />
-                      </button>
+                  <>
+                    <div
+                      onClick={() => setShowRewardInfo(false)}
+                      className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-[2px] sm:hidden"
+                      aria-hidden="true"
+                    />
+                    <div
+                      onMouseLeave={() => {
+                        if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+                          setShowRewardInfo(false)
+                        }
+                      }}
+                      className="fixed inset-x-0 bottom-0 z-50 max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-line bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-xs leading-relaxed shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-10 sm:z-30 sm:w-72 sm:rounded-2xl sm:border sm:p-4 sm:shadow-xl lg:top-9"
+                    >
+                      <div className="flex items-center justify-between pb-2 border-b border-line-soft font-bold text-ink">
+                        <span>Cơ chế tặng EcoLink Coin</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowRewardInfo(false)}
+                          aria-label="Đóng thông tin"
+                          className="grid size-9 place-items-center rounded-full border border-line bg-surface text-muted hover:bg-surface-2 hover:text-ink cursor-pointer sm:size-7 sm:rounded-lg sm:border-0"
+                        >
+                          <X className="size-4" />
+                        </button>
+                      </div>
+                      <div className="mt-3 flex flex-col gap-2.5 text-body">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-6 shrink-0 items-center justify-center p-0.5">
+                            <img src="/assets/tree/binhtuoi_icon.png" alt="Bình tưới" className="size-full object-contain scale-110 drop-shadow-xs" />
+                          </div>
+                          <span>
+                            Tưới nước: <b className="text-blue-900">+35% ẩm · +10 EXP</b> (tưới hồi sinh khi 0%, chặn khi ≥ 95%)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-6 shrink-0 items-center justify-center p-0.5">
+                            <img src="/assets/tree/phanbon_icon.png" alt="Phân bón" className="size-full object-contain drop-shadow-xs" />
+                          </div>
+                          <span>
+                            Bón phân (ẩm ≥ 30%): <b className="text-emerald-900">+25 EXP</b> hoặc <b className="text-emerald-900">+35 EXP</b> ở vùng ẩm vàng 60–90% (-10% ẩm)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 border border-amber-100">
+                            <Apple className="size-3.5" />
+                          </div>
+                          <span>
+                            Thu hoạch mùa vụ khi đầy EXP: nhận Điểm Xanh thật theo cấp cây, tăng thêm túi phân khi Quét AI &amp; Bàn giao rác
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="mt-3 flex flex-col gap-2.5 text-body">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex size-6 shrink-0 items-center justify-center p-0.5">
-                          <img src="/assets/tree/binhtuoi_icon.png" alt="Bình tưới" className="size-full object-contain scale-110 drop-shadow-xs" />
-                        </div>
-                        <span>Tưới nước bổ sung độ ẩm: <b className="text-blue-900">+3 Coin</b></span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex size-6 shrink-0 items-center justify-center p-0.5">
-                          <img src="/assets/tree/phanbon_icon.png" alt="Phân bón" className="size-full object-contain drop-shadow-xs" />
-                        </div>
-                        <span>Bón phân kích thích lớn nhanh: <b className="text-emerald-900">+6 Coin</b></span>
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 border border-amber-100">
-                          <Apple className="size-3.5" />
-                        </div>
-                        <span>Thu hoạch quả chín mùa vụ: <b className="text-amber-900">+25 Coin</b></span>
-                      </div>
-                    </div>
-                  </div>
+                  </>
                 )}
               </div>
 
-              <div>
-                <h2 className="text-lg font-bold text-ink">Chỉ số sinh tồn của cây</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Cây cần đủ độ ẩm để sống. Nếu nước về 0%, cây sẽ héo khô và ngừng tăng trưởng.
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 lg:block">
+                <h2 className="text-sm font-bold text-ink sm:text-base lg:text-lg">
+                  Chỉ số sinh tồn của cây
+                </h2>
+                <span className="shrink-0 text-[11px] font-semibold text-muted lg:hidden">
+                  {liveTreeUser && backendTree
+                    ? `Tưới ${backendTree.dailyWaterCount}/${backendTree.dailyLimit} · Bón ${backendTree.dailyFertilizeCount}/${backendTree.dailyFertilizeLimit}`
+                    : isGuest
+                      ? "Xem trước"
+                      : "-2% ẩm/giờ"}
+                </span>
+                <p className="mt-0.5 hidden text-xs text-muted lg:block">
+                  Độ ẩm giảm dần theo thời gian (-2%/giờ). Về 0% cây sẽ héo tạm thời cho tới khi được tưới nước hồi sinh.
                 </p>
               </div>
             </div>
 
-            {/* Thanh đo lượng nước */}
-            <div className="mt-5 flex flex-col gap-2">
-              <div className="flex justify-between items-center text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-blue-800">
-                  <Droplets className="size-4 text-blue-600" />
-                  <span>Lượng nước duy trì:</span>
-                </span>
-                {tree.water <= 20 ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600">
-                    <TriangleAlert className="size-3.5 text-rose-500 shrink-0" />
-                    <span>{tree.water}% (Báo động khô hạn!)</span>
+            {/* 2 thanh chỉ số: xếp ngang gọn 2 cột trên mobile (< lg) để nút chăm sóc nằm ngay trong tầm tay */}
+            <div className="mt-2.5 grid grid-cols-2 gap-3 lg:mt-5 lg:grid-cols-1 lg:gap-4">
+              {/* Thanh đo lượng nước */}
+              <div className="flex flex-col gap-1 lg:gap-2">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-bold lg:text-xs">
+                  <span className="flex items-center gap-1 text-blue-800">
+                    <Droplets className="size-3.5 text-blue-600 lg:size-4" />
+                    <span className="lg:hidden">Độ ẩm</span>
+                    <span className="hidden lg:inline">Lượng nước duy trì:</span>
                   </span>
-                ) : (
-                  <span className="text-blue-950 font-bold tabular-nums">
-                    {tree.water}%
-                  </span>
-                )}
+                  {tree.water <= 20 ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 tabular-nums">
+                      <TriangleAlert className="size-3 shrink-0 text-rose-500 lg:size-3.5" />
+                      <span>{tree.water}%</span>
+                      <span className="hidden lg:inline">(Báo động khô hạn!)</span>
+                    </span>
+                  ) : tree.water < 30 ? (
+                    <span className="text-[11px] font-bold text-amber-700 tabular-nums">
+                      {tree.water}%
+                      <span className="hidden lg:inline"> (Cần tưới ≥ 30% để bón phân)</span>
+                    </span>
+                  ) : tree.water >= 60 && tree.water <= 90 ? (
+                    <span className="text-[11px] font-bold text-sky-700 tabular-nums">
+                      {tree.water}%
+                      <span className="hidden lg:inline"> · Ẩm vàng x1.4 EXP</span>
+                    </span>
+                  ) : (
+                    <span className="font-bold text-blue-950 tabular-nums">
+                      {tree.water}%
+                    </span>
+                  )}
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-slate-200/60 bg-slate-100 p-0.5">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      tree.water <= 20
+                        ? "bg-rose-500"
+                        : tree.water < 30
+                          ? "bg-amber-500"
+                          : tree.water >= 60 && tree.water <= 90
+                            ? "bg-sky-500"
+                            : "bg-blue-500"
+                    }`}
+                    style={{ width: `${tree.water}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 p-0.5 border border-slate-200/60">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    tree.water <= 20 ? "bg-rose-500" : tree.water <= 50 ? "bg-amber-400" : "bg-blue-500"
-                  }`}
-                  style={{ width: `${tree.water}%` }}
-                />
+
+              {/* Thanh đo EXP phát triển */}
+              <div className="flex flex-col gap-1 lg:gap-2">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-bold lg:text-xs">
+                  <span className="flex items-center gap-1 text-emerald-800">
+                    <Sprout className="size-3.5 text-emerald-600 lg:size-4" />
+                    <span className="lg:hidden">EXP</span>
+                    <span className="hidden lg:inline">Tiến trình lớn lên:</span>
+                  </span>
+                  <span className="text-emerald-950 tabular-nums">
+                    {tree.exp}/{tree.maxExp}
+                    <span className="hidden lg:inline"> EXP</span>
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full border border-slate-200/60 bg-slate-100 p-0.5">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                    style={{ width: `${Math.min(100, (tree.exp / tree.maxExp) * 100)}%` }}
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Thanh đo EXP phát triển */}
-            <div className="mt-4 flex flex-col gap-2">
-              <div className="flex justify-between items-center text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-emerald-800">
-                  <Sprout className="size-4 text-emerald-600" />
-                  <span>Tiến trình lớn lên:</span>
-                </span>
-                <span className="text-emerald-950 tabular-nums">
-                  {tree.exp} / {tree.maxExp} EXP
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 p-0.5 border border-slate-200/60">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
-                  style={{ width: `${Math.min(100, (tree.exp / tree.maxExp) * 100)}%` }}
-                />
-              </div>
-            </div>
-
-            {/* HÀNH ĐỘNG CHĂM SÓC CÂY SANG BÊN PHẢI THEO THIẾT KẾ MỚI */}
-            <div className="mt-6 flex flex-col gap-3 pt-5 border-t border-line-soft">
-              <div className="flex items-center justify-between">
+            {/* HÀNH ĐỘNG CHĂM SÓC CÂY */}
+            <div className="mt-3 flex flex-col gap-2 border-t border-line-soft pt-3 lg:mt-6 lg:gap-3 lg:pt-5">
+              <div className="hidden items-center justify-between gap-2 lg:flex">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-muted">
                   Hành động chăm sóc
                 </span>
                 <span className="text-[11px] font-semibold text-muted">
-                  {liveTreeUser && backendTree
-                    ? `Lượt hôm nay: ${backendTree.dailyWaterCount}/${backendTree.dailyLimit}`
-                    : tree.isDead
-                      ? "Cây đang khô héo"
-                      : "Nhấn để bổ sung"}
+                  {isGuest
+                    ? "Chế độ xem trước cho Khách"
+                    : isNonCitizenLiveRole
+                      ? "Áp dụng cho Người dân"
+                      : liveTreeUser && backendTree
+                        ? `Tưới: ${backendTree.dailyWaterCount}/${backendTree.dailyLimit} · Bón: ${backendTree.dailyFertilizeCount}/${backendTree.dailyFertilizeLimit}${backendTree.fertilizerPacks > 0 ? ` (+${backendTree.fertilizerPacks} túi)` : ""}`
+                        : tree.isDead
+                          ? "Cây đang khô héo"
+                          : "Nhấn để bổ sung"}
                 </span>
               </div>
+
+              {officialMsg && (
+                <p
+                  role="status"
+                  className="rounded-xl border border-brand/25 bg-brand/6 px-3 py-2 text-xs font-semibold text-brand-deep"
+                >
+                  {officialMsg}
+                </p>
+              )}
+
+              {isGuest && (
+                <div className="order-last flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand/6 px-3 py-2 text-xs text-ink lg:order-none lg:px-3.5 lg:py-2.5">
+                  <span>Đăng nhập để chăm cây, nhận Coin và mở Eco Fact.</span>
+                  <button
+                    type="button"
+                    onClick={() => openAuthPopup("login")}
+                    className="inline-flex min-h-8 items-center font-bold text-brand-deep underline underline-offset-4 hover:text-brand lg:min-h-0"
+                  >
+                    Đăng nhập ngay
+                  </button>
+                </div>
+              )}
 
               {tree.isDead ? (
                 <button
                   type="button"
                   onClick={handleReplant}
-                  className="group relative flex w-full items-center justify-center gap-2.5 rounded-2xl bg-brand hover:bg-brand-deep p-3.5 text-sm font-semibold text-white shadow-xs transition-all duration-150 active:scale-[0.98] cursor-pointer"
+                  disabled={isWatering}
+                  className="group relative flex min-h-12 w-full items-center justify-center gap-2.5 rounded-2xl bg-brand p-3 text-sm font-semibold text-white shadow-xs transition-all duration-150 hover:bg-brand-deep active:scale-[0.98] disabled:opacity-50 cursor-pointer lg:p-3.5"
                 >
                   <RotateCcw className="size-4.5 transition-transform duration-300 group-hover:-rotate-90" />
-                  <span>Cây đã chết — Gieo hạt nuôi lại từ đầu</span>
+                  <span>
+                    {liveTreeUser
+                      ? "Cây đang khô héo (0% ẩm) — Tưới nước hồi sinh ngay (+35% ẩm)"
+                      : "Cây đã chết — Gieo hạt nuôi lại từ đầu"}
+                  </span>
                 </button>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleWater()}
-                    disabled={isWatering || dailyCareExhausted}
-                    className="group relative flex items-center gap-3 rounded-2xl border border-blue-200/80 bg-gradient-to-b from-blue-50/70 to-blue-100/50 p-3 text-left transition-all duration-150 hover:border-blue-300 hover:bg-blue-100/70 hover:shadow-xs active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
-                  >
-                    <div className="flex size-12 shrink-0 items-center justify-center p-0.5">
-                      <img
-                        src="/assets/tree/binhtuoi_icon.png"
-                        alt="Bình tưới"
-                        className="size-full object-contain scale-120 drop-shadow-xs"
-                      />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[13px] font-bold text-slate-900 tracking-tight">Tưới nước</span>
-                      <span className="text-[11px] font-medium text-blue-700">
-                        {liveTreeUser ? "+30% ẩm · Lưu ngày" : "+30% • +3 xu"}
+                <div className="flex flex-col gap-2 lg:gap-3">
+                  {liveTreeUser && backendTree?.harvestReady && (
+                    <button
+                      type="button"
+                      onClick={() => void handleHarvest()}
+                      disabled={isHarvesting}
+                      className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-400 to-amber-500 p-2.5 text-sm font-bold text-amber-950 shadow-xs transition-all duration-150 hover:from-amber-500 hover:to-amber-600 active:scale-[0.98] disabled:opacity-60 cursor-pointer lg:p-3"
+                    >
+                      <Apple className="size-4.5 shrink-0" />
+                      <span>
+                        {isHarvesting
+                          ? "Đang thu hoạch..."
+                          : `Thu hoạch quả chín (+${backendTree.harvestRewardPreview} Điểm Xanh)`}
                       </span>
-                    </div>
-                  </button>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => void handleFertilize()}
-                    disabled={isFertilizing || dailyCareExhausted}
-                    className="group relative flex items-center gap-3 rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-emerald-50/70 to-emerald-100/50 p-3 text-left transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-100/70 hover:shadow-xs active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
-                  >
-                    <div className="flex size-12 shrink-0 items-center justify-center p-1">
-                      <img
-                        src="/assets/tree/phanbon_icon.png"
-                        alt="Phân bón"
-                        className="size-full object-contain drop-shadow-xs"
-                      />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[13px] font-bold text-slate-900 tracking-tight">Bón phân</span>
-                      <span className="text-[11px] font-medium text-emerald-700">
-                        {liveTreeUser ? "+25 EXP · Lưu ngày" : "+25 EXP • +6 xu"}
-                      </span>
-                    </div>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleWater()}
+                      disabled={waterDisabled}
+                      className="group relative flex min-h-14 items-center gap-1.5 rounded-2xl border border-blue-200/80 bg-gradient-to-b from-blue-50/70 to-blue-100/50 px-2 py-2 text-left transition-all duration-150 hover:border-blue-300 hover:bg-blue-100/70 hover:shadow-xs active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-3 sm:p-3"
+                    >
+                      <div className="flex size-7 shrink-0 items-center justify-center p-0.5 sm:size-12">
+                        <img
+                          src="/assets/tree/binhtuoi_icon.png"
+                          alt="Bình tưới"
+                          className="size-full object-contain scale-120 drop-shadow-xs"
+                        />
+                      </div>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="text-[13px] font-bold tracking-tight text-slate-900 sm:text-sm">Tưới nước</span>
+                        <span className="text-[11px] font-medium leading-tight text-blue-700 sm:text-xs">
+                          {liveTreeUser && backendTree
+                            ? backendTree.hydrationPercent >= 95
+                              ? "Đủ ẩm (≥95%)"
+                              : backendTree.dailyWaterCount >= backendTree.dailyLimit
+                                ? `Hết lượt (${backendTree.dailyWaterCount}/${backendTree.dailyLimit})`
+                                : "+35% ẩm · +10 EXP"
+                            : "+35% ẩm · +10 EXP"}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleFertilize()}
+                      disabled={fertilizeDisabled}
+                      className="group relative flex min-h-14 items-center gap-1.5 rounded-2xl border border-emerald-200/80 bg-gradient-to-b from-emerald-50/70 to-emerald-100/50 px-2 py-2 text-left transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-100/70 hover:shadow-xs active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-3 sm:p-3"
+                    >
+                      <div className="flex size-7 shrink-0 items-center justify-center p-0.5 sm:size-12 sm:p-1">
+                        <img
+                          src="/assets/tree/phanbon_icon.png"
+                          alt="Phân bón"
+                          className="size-full object-contain drop-shadow-xs"
+                        />
+                      </div>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="text-[13px] font-bold tracking-tight text-slate-900 sm:text-sm">Bón phân</span>
+                        <span className="text-[11px] font-medium leading-tight text-emerald-700 sm:text-xs">
+                          {liveTreeUser && backendTree
+                            ? backendTree.harvestReady
+                              ? "Thu hoạch trước"
+                              : backendTree.hydrationPercent < 30
+                                ? "Cần độ ẩm ≥ 30%"
+                                : backendTree.dailyFertilizeCount >= backendTree.dailyFertilizeLimit
+                                  ? backendTree.fertilizerPacks > 0
+                                    ? `Dùng 1 túi (còn ${backendTree.fertilizerPacks})`
+                                    : "Hết lượt & túi phân"
+                                  : backendTree.inOptimalHydrationZone
+                                    ? "+35 EXP (Ẩm vàng)"
+                                    : "+25 EXP · -10% ẩm"
+                            : tree.water >= 60 && tree.water <= 90
+                              ? "+35 EXP (Ẩm vàng)"
+                              : "+25 EXP · -10% ẩm"}
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isNonCitizenLiveRole && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
+                  Theo quy tắc <span className="font-bold">BR-GAM-08</span>, Cây Ảo và phần thưởng chăm cây áp dụng riêng cho tài khoản Người dân (Citizen).
+                </div>
+              )}
+
+              {liveTreeUser && backendTree && backendTree.fertilizerPacks > 0 && (
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-950">
+                  Túi phân hữu cơ dự trữ: <span className="font-bold">{backendTree.fertilizerPacks} túi</span> — tự động dùng khi hết lượt miễn phí trong ngày (nhận thêm khi Quét rác AI hoặc Bàn giao rác).
+                </div>
+              )}
+
+              {liveTreeUser && backendTree && !backendTree.canWater && !backendTree.canFertilize && !backendTree.harvestReady && !backendTree.isWilted && (
+                <div className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-xs text-body">
+                  {backendTree.hydrationPercent >= 95
+                    ? "Đất đang bão hòa độ ẩm (≥ 95%) nên tạm khóa tưới để tránh úng rễ. "
+                    : "Đã dùng hết lượt tưới và bón phân miễn phí hôm nay (có thể Quét rác AI hoặc Bàn giao rác để nhận thêm túi phân hữu cơ). "}
+                  <span className="font-medium text-brand-deep">
+                    Nếu đủ Điểm Xanh, bạn vẫn có thể bấm Nâng cấp cấp cây ở bên dưới.
+                  </span>
                 </div>
               )}
             </div>
@@ -812,10 +1044,10 @@ export default function EcoFactsPage() {
 
           {/* Tóm tắt giai đoạn hiện tại ở dưới cùng để cân bằng chiều cao với card trái */}
           <div
-            className={`mt-5 rounded-2xl p-4 text-xs transition-colors ${
+            className={`mt-4 rounded-xl p-3.5 text-xs transition-colors lg:mt-5 lg:rounded-2xl lg:p-4 ${
               tree.stage === "fruiting" && tree.harvestReady
-                ? "bg-amber-50/90 border border-amber-300/80 text-amber-950 shadow-2xs"
-                : "bg-surface-2 border border-line-soft text-ink"
+                ? "border border-amber-300/80 bg-amber-50/90 text-amber-950 shadow-2xs"
+                : "border border-line-soft bg-surface-2 text-ink"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -845,19 +1077,22 @@ export default function EcoFactsPage() {
 
       {/* Đồng bộ Cây Ảo chính thức & Thư viện Eco Fact khi đã đăng nhập */}
       {liveTreeUser && (
-        <section className="card flex flex-col gap-4 p-6">
+        <section className="card flex flex-col gap-3.5 p-4 sm:p-5 lg:gap-4 lg:p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-ink">
+              <h2 className="text-base font-bold text-ink sm:text-lg">
                 {backendTree
                   ? `Cấp độ chính thức: Cấp ${backendTree.level} — ${backendTree.levelTitle}`
                   : "Đang tải tiến độ Cây Ảo..."}
               </h2>
               {backendTree && (
-                <p className="mt-1 text-sm text-muted">
+                <p className="mt-1 text-xs text-muted sm:text-sm">
                   Đã đầu tư {fmt(backendTree.growthPoints)} điểm · Mở{" "}
-                  {backendTree.unlockedFactCount}/{backendTree.totalFactCount} Eco Fact · Lượt hôm nay{" "}
-                  {backendTree.dailyWaterCount}/{backendTree.dailyLimit}
+                  {backendTree.unlockedFactCount}/{backendTree.totalFactCount} Eco Fact · Tưới{" "}
+                  {backendTree.dailyWaterCount}/{backendTree.dailyLimit} · Bón{" "}
+                  {backendTree.dailyFertilizeCount}/{backendTree.dailyFertilizeLimit}
+                  {backendTree.fertilizerPacks > 0 ? ` (+${backendTree.fertilizerPacks} túi)` : ""} · Đã thu hoạch{" "}
+                  {backendTree.totalHarvested} vụ
                 </p>
               )}
             </div>
@@ -866,7 +1101,7 @@ export default function EcoFactsPage() {
                 type="button"
                 disabled={!backendTree.canUpgrade || upgradingOfficial}
                 onClick={() => void handleOfficialUpgrade()}
-                className="btn-primary h-10 px-4 text-sm"
+                className="btn-primary min-h-11 w-full px-4 text-sm sm:h-10 sm:min-h-0 sm:w-auto"
               >
                 {upgradingOfficial
                   ? "Đang nâng cấp..."
@@ -874,12 +1109,6 @@ export default function EcoFactsPage() {
               </button>
             )}
           </div>
-
-          {officialMsg && (
-            <p role="status" className="text-sm font-semibold text-brand-deep">
-              {officialMsg}
-            </p>
-          )}
 
           {unlockedFacts.length > 0 && (
             <div className="flex flex-col gap-4 pt-2">
@@ -894,14 +1123,14 @@ export default function EcoFactsPage() {
                 totalCount={filteredFacts.length}
                 countLabel="bài kiến thức"
               >
-                <div className="flex flex-wrap gap-1.5">
+                <div className="no-scrollbar -mx-1 flex w-full items-center gap-1.5 overflow-x-auto px-1 py-0.5 sm:mx-0 sm:w-auto sm:flex-wrap sm:overflow-visible sm:px-0">
                   <button
                     type="button"
                     onClick={() => {
                       setFactLevelFilter("all")
                       setFactPage(1)
                     }}
-                    className={`h-8 rounded-full border px-3 text-xs font-semibold ${
+                    className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap sm:h-8 sm:px-3 ${
                       factLevelFilter === "all"
                         ? "border-brand bg-brand text-white"
                         : "border-line bg-white text-body hover:bg-surface-2"
@@ -909,7 +1138,7 @@ export default function EcoFactsPage() {
                   >
                     Tất cả cấp
                   </button>
-                  {[1, 2, 3, 4, 5, 6].map((lv) => (
+                  {getEcoFactLevelNumbers(backendTree?.levels, unlockedFacts).map((lv) => (
                     <button
                       key={lv}
                       type="button"
@@ -917,7 +1146,7 @@ export default function EcoFactsPage() {
                         setFactLevelFilter(lv)
                         setFactPage(1)
                       }}
-                      className={`h-8 rounded-full border px-3 text-xs font-semibold ${
+                      className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap sm:h-8 sm:px-3 ${
                         factLevelFilter === lv
                           ? "border-brand bg-brand text-white"
                           : "border-line bg-white text-body hover:bg-surface-2"
@@ -972,7 +1201,7 @@ export default function EcoFactsPage() {
                             <button
                               type="button"
                               onClick={() => setSelectedFact(fact)}
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-deep hover:underline"
+                              className="inline-flex min-h-9 items-center gap-1.5 py-1 text-xs font-semibold text-brand-deep hover:underline lg:min-h-0 lg:py-0"
                             >
                               <BookOpen className="size-3.5" />
                               Đọc chi tiết
@@ -982,7 +1211,7 @@ export default function EcoFactsPage() {
                                 href={fact.sourceUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="text-[11px] font-medium text-muted hover:text-brand"
+                                className="inline-flex min-h-9 items-center py-1 text-[11px] font-medium text-muted hover:text-brand lg:min-h-0 lg:py-0"
                               >
                                 Nguồn ↗
                               </a>
@@ -1000,8 +1229,6 @@ export default function EcoFactsPage() {
                 pageSize={factPageSize}
                 totalCount={filteredFacts.length}
                 onPageChange={setFactPage}
-                onPageSizeChange={setFactPageSize}
-                pageSizeOptions={[6, 12, 24]}
                 itemLabel="Eco Fact"
               />
             </div>
@@ -1011,17 +1238,21 @@ export default function EcoFactsPage() {
 
       {selectedFact && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSelectedFact(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={selectedFact.title}
         >
-          <div className="card relative max-h-[85vh] w-full max-w-lg overflow-y-auto bg-white p-6 shadow-xl">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="card relative max-h-[86dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl rounded-b-none bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-6"
+          >
             <button
               type="button"
               onClick={() => setSelectedFact(null)}
               aria-label="Đóng chi tiết Eco Fact"
-              className="absolute top-4 right-4 rounded-lg p-1.5 text-muted hover:bg-surface-2 hover:text-ink"
+              className="absolute top-3.5 right-3.5 grid size-10 place-items-center rounded-full border border-line bg-surface text-muted hover:bg-surface-2 hover:text-ink sm:top-4 sm:right-4 sm:size-8 sm:rounded-lg sm:border-0"
             >
               <X className="size-4" />
             </button>

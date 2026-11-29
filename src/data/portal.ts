@@ -2,65 +2,24 @@ import type { Role } from "@/lib/session"
 
 /** Menu của từng vai trò. Đường dẫn trùng `App.tsx` là cố ý: menu là nơi
  *  duy nhất liệt kê các màn hình, thêm route mà quên thêm ở đây thì người
- *  dùng không có đường vào.
- *
- *  "Thông báo" (SU-03) nằm trong trang hồ sơ cá nhân, không phải mục riêng —
- *  cả hai đều là việc của tài khoản này và tách ra thì người dùng phải biết
- *  cái nào ở đâu. */
+ *  dùng không có đường vào. */
 export type PortalItem = { to: string; label: string }
 export type PortalSection = { title: string; items: PortalItem[] }
 
-const ACCOUNT: PortalItem[] = [
-  { to: "/account/profile", label: "Hồ sơ và thông báo" },
-  { to: "/account/password", label: "Đổi mật khẩu" },
-]
-
 export const PORTAL_NAV: Record<Role, PortalSection[]> = {
-  user: [
-    {
-      title: "Tài khoản",
-      items: [
-        { to: "/user", label: "Tổng quan" },
-        { to: "/user/handover", label: "Yêu cầu bàn giao" },
-        { to: "/user/receipt", label: "Xác nhận biên nhận" },
-        { to: "/user/payout", label: "Tài khoản nhận tiền" },
-        { to: "/user/transactions", label: "Lịch sử dòng tiền" },
-      ],
-    },
-    {
-      title: "Phân loại rác",
-      items: [
-        { to: "/scanner", label: "Nhận diện bằng AI" },
-        { to: "/guidance", label: "Hướng dẫn phân loại" },
-        { to: "/waste", label: "Tra cứu loại rác" },
-        { to: "/rewards", label: "Đổi thưởng và điểm danh" },
-        { to: "/user/gamification", label: "Cây ảo và Eco Fact" },
-      ],
-    },
-    {
-      title: "Khác",
-      items: [
-        { to: "/chat", label: "Chatbox thương lượng" },
-        { to: "/feedback", label: "Khiếu nại và góp ý" },
-        ...ACCOUNT,
-      ],
-    },
-  ],
+  user: [],
   recycler: [
     {
       title: "Vận hành",
       items: [
         { to: "/recycler", label: "Tổng quan" },
         { to: "/recycler/requests", label: "Yêu cầu bàn giao" },
+        { to: "/chat", label: "Chat thương lượng" },
         { to: "/recycler/catalog", label: "Danh mục và bảng giá" },
         { to: "/recycler/receipt", label: "Biên nhận thu gom" },
-      ],
-    },
-    {
-      title: "Khác",
-      items: [
-        { to: "/chat", label: "Chatbox thương lượng" },
-        ...ACCOUNT,
+        { to: "/recycler/facility", label: "Hồ sơ kho bãi" },
+        { to: "/recycler/reviews", label: "Đánh giá từ người dùng" },
+        { to: "/recycler/packages", label: "Gói dịch vụ Pro" },
       ],
     },
   ],
@@ -82,12 +41,14 @@ export const PORTAL_NAV: Record<Role, PortalSection[]> = {
         { to: "/staff/blog", label: "Soạn bài Blog" },
         { to: "/staff/ecofacts", label: "Nội dung Eco Fact" },
         { to: "/staff/gifts", label: "Kho quà tặng" },
-        { to: "/staff/checkin", label: "Điểm danh nhân viên" },
       ],
     },
     {
       title: "Khác",
-      items: ACCOUNT,
+      items: [
+        { to: "/staff/account", label: "Hồ sơ và thông báo" },
+        { to: "/staff/account/password", label: "Đổi mật khẩu" },
+      ],
     },
   ],
   admin: [

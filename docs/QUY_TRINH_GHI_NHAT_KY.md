@@ -26,7 +26,7 @@ Mỗi bản ghi phải có đủ các nội dung:
 | # | Mục | Nội dung cần ghi |
 |---|---|---|
 | 1 | **Mục tiêu phiên làm việc** | Hôm nay cần giải quyết bài toán gì? |
-| 2 | **Lịch sử đối thoại chi tiết (Prompt & Response)** | **BẮT BUỘC:** Ghi lại nguyên văn người học đã chat gì và trợ lý đã phản hồi / đưa ra giải pháp gì. |
+| 2 | **Lịch sử đối thoại chi tiết (Prompt & Response)** | **BẮT BUỘC:** Ghi lại nguyên văn người học đã chat gì và trợ lý đã phản hồi / đưa ra giải pháp gì. Khi trích dẫn, **lược bỏ tên công cụ/trợ lý AI và đường dẫn cài đặt cá nhân** (`Claude`, `OpenCode`, `Anthropic`, `C:\Users\...`) — chỉ giữ lại nội dung kỹ thuật để nhật ký không mang dấu vết công cụ. |
 | 3 | **Phân tích kỹ thuật & Quyết định** | Giải pháp kỹ thuật được đưa ra là gì? Vì sao chọn giải pháp này (tối giản, dễ bảo trì, đúng chuẩn)? |
 | 4 | **Chi tiết thay đổi code** | Đã sửa hoặc tạo những file nào? Từng thay đổi giải quyết vấn đề gì? |
 | 5 | **Kiểm thử thực tế** | Đã chạy những lệnh kiểm tra nào (`npm run typecheck`, `npm run check`, `npm run build`)? Kết quả ra sao? |

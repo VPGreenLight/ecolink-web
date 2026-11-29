@@ -27,7 +27,9 @@ import {
   type RedemptionDto,
   type VirtualTreeDto,
 } from "@/lib/gamificationApi"
-import { getSession, hasLiveBackendAuth } from "@/lib/session"
+import { isSsrSmokeTest } from "@/lib/hydration"
+import { openAuthPopup } from "@/lib/popupAuth"
+import { hasLiveBackendAuth, useSession } from "@/lib/session"
 
 const COIN = "/assets/AI/ecolink-coin.webp"
 
@@ -128,30 +130,32 @@ const REDEMPTION_STATUS_LABEL: Record<string, string> = {
 }
 
 export default function Rewards() {
-  const session = getSession()
+  const session = useSession()
+  const isGuest = !session && !isSsrSmokeTest()
   const liveRewardsUser =
     hasLiveBackendAuth() &&
     (session?.role === "user" || session?.role === "recycler")
 
   const offlineTier = tierProgress()
-  const [spend, setSpend] = useState(() => (liveRewardsUser ? 0 : getSpendPoints()))
-  const [rankPoints, setRankPoints] = useState(() => (liveRewardsUser ? 0 : RANK_POINTS))
-  const [spentTotal, setSpentTotal] = useState(() => (liveRewardsUser ? 0 : REDEEMED))
+  const [spend, setSpend] = useState(() => (liveRewardsUser || isGuest ? 0 : getSpendPoints()))
+  const [rankPoints, setRankPoints] = useState(() => (liveRewardsUser || isGuest ? 0 : RANK_POINTS))
+  const [spentTotal, setSpentTotal] = useState(() => (liveRewardsUser || isGuest ? 0 : REDEEMED))
   const [gifts, setGifts] = useState<GiftItemDto[]>([])
+  const [liveGiftsLoaded, setLiveGiftsLoaded] = useState(false)
   const [giftSearch, setGiftSearch] = useState("")
   const debouncedGiftSearch = useDebouncedValue(giftSearch, 250)
   const [giftTypeFilter, setGiftTypeFilter] = useState("")
   const [giftSort, setGiftSort] = useState<"points_asc" | "points_desc" | "newest">("points_asc")
   const [giftPage, setGiftPage] = useState(1)
-  const [giftPageSize, setGiftPageSize] = useState(6)
+  const giftPageSize = 10
 
   const [redemptions, setRedemptions] = useState<RedemptionDto[]>([])
   const [redTotal, setRedTotal] = useState(0)
   const [redPage, setRedPage] = useState(1)
-  const [redPageSize, setRedPageSize] = useState(5)
+  const redPageSize = 10
 
   const [tree, setTree] = useState<VirtualTreeDto | null>(null)
-  const [loading, setLoading] = useState(liveRewardsUser)
+  const [loading, setLoading] = useState(liveRewardsUser || isGuest)
   const [redeemingId, setRedeemingId] = useState<string | null>(null)
   const [addressPromptId, setAddressPromptId] = useState<string | null>(null)
   const [deliveryAddress, setDeliveryAddress] = useState("")
@@ -170,7 +174,10 @@ export default function Rewards() {
         setRankPoints(walletRes.data.totalEarned)
         setSpentTotal(walletRes.data.totalSpent)
       }
-      if (giftRes.data) setGifts(giftRes.data)
+      if (Array.isArray(giftRes.data)) {
+        setGifts(giftRes.data)
+        setLiveGiftsLoaded(true)
+      }
       if (redRes.data?.items) {
         setRedemptions(redRes.data.items)
         setRedTotal(redRes.data.totalCount ?? redRes.data.items.length)
@@ -190,10 +197,34 @@ export default function Rewards() {
   }
 
   useEffect(() => {
+    if (isSsrSmokeTest()) return
     if (liveRewardsUser) {
       void loadLiveData()
+      return
     }
-  }, [liveRewardsUser, giftSort, redPage, redPageSize])
+    if (isGuest) {
+      let active = true
+      setLoading(true)
+      void fetchAvailableGifts({ sort: giftSort })
+        .then((res) => {
+          if (!active) return
+          if (Array.isArray(res.data)) {
+            setGifts(res.data)
+            setLiveGiftsLoaded(true)
+          }
+        })
+        .catch(() => {
+          // Khách dùng bản mẫu ngoại tuyến nếu máy chủ chưa chạy
+        })
+        .finally(() => {
+          if (active) setLoading(false)
+        })
+      return () => {
+        active = false
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveRewardsUser, isGuest, giftSort, redPage, redPageSize])
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -285,8 +316,8 @@ export default function Rewards() {
           Đổi quà bằng điểm xanh
         </h1>
         <p className="mt-2 max-w-[62ch] text-base leading-7 text-body">
-          Điểm xanh cộng dồn từ những lần bạn giao rác đúng phân loại. Dùng điểm
-          để đổi quà của EcoLink và các đối tác tái chế.
+          Điểm xanh cộng dồn từ điểm danh hằng ngày, thu hoạch Cây ảo và đua top
+          Bảng xếp hạng. Dùng điểm để đổi quà của EcoLink và các đối tác tái chế.
         </p>
       </header>
 
@@ -297,10 +328,23 @@ export default function Rewards() {
             Điểm tiêu dùng
           </p>
           <p className="mt-1 text-4xl leading-none font-bold tracking-tight tabular-nums text-brand md:text-5xl">
-            {loading ? "—" : fmt(spend)}
+            {loading || isGuest ? "—" : fmt(spend)}
           </p>
           <p className="mt-3 text-[13px] leading-5 text-muted">
-            Dùng để đổi quà bên dưới. Đổi xong mới trừ.
+            {isGuest ? (
+              <>
+                Đang ở chế độ Khách (chỉ xem danh mục quà).{" "}
+                <button
+                  type="button"
+                  onClick={() => openAuthPopup("login")}
+                  className="font-semibold text-brand-deep underline underline-offset-4 hover:text-brand"
+                >
+                  Đăng nhập để tích điểm &amp; đổi quà
+                </button>
+              </>
+            ) : (
+              "Dùng để đổi quà bên dưới. Đổi xong mới trừ."
+            )}
           </p>
 
           <div className="mt-6 border-t border-line-soft pt-5">
@@ -308,40 +352,48 @@ export default function Rewards() {
               Điểm xếp hạng
             </p>
             <p className="mt-1 text-3xl leading-none font-bold tracking-tight tabular-nums text-ink md:text-4xl">
-              {loading ? "—" : fmt(rankPoints)}
+              {loading || isGuest ? "—" : fmt(rankPoints)}
             </p>
 
-            <p className="mt-3 text-sm font-semibold text-ink">
-              {tree ? `Cây ảo cấp ${tree.level}: ${tree.levelTitle}` : `Hạng ${cur.name}`}
-              {!tree && next && <span className="font-normal text-muted"> → {next.name}</span>}
-              {tree && tree.nextLevelTitle && (
-                <span className="font-normal text-muted"> → {tree.nextLevelTitle}</span>
-              )}
-            </p>
-            <div
-              className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3"
-              role="progressbar"
-              aria-valuenow={tree ? tree.progressPercent : pct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label={next ? `Tiến độ lên hạng ${next.name}` : "Tiến độ cây ảo"}
-            >
-              <div
-                className="h-full rounded-full bg-brand"
-                style={{ width: `${tree ? tree.progressPercent : pct}%` }}
-              />
-            </div>
-            <p className="mt-2 text-[13px] leading-5 text-muted">
-              {tree
-                ? tree.isMaxLevel
-                  ? "Cây ảo đã đạt cấp tối đa"
-                  : `Cần ${fmt(tree.upgradeCost ?? 0)} điểm tiêu dùng để nâng cấp tiếp`
-                : next
-                  ? `Cần thêm ${fmt(need)} điểm để lên hạng ${next.name}`
-                  : "Đã đạt hạng cao nhất"}
-              {" · "}
-              đã chi {fmt(spentTotal)} điểm
-            </p>
+            {isGuest ? (
+              <p className="mt-3 text-sm font-medium text-muted">
+                Đăng nhập tài khoản Người dân để theo dõi hạng cây ảo &amp; lịch sử đổi quà.
+              </p>
+            ) : (
+              <>
+                <p className="mt-3 text-sm font-semibold text-ink">
+                  {tree ? `Cây ảo cấp ${tree.level}: ${tree.levelTitle}` : `Hạng ${cur.name}`}
+                  {!tree && next && <span className="font-normal text-muted"> → {next.name}</span>}
+                  {tree && tree.nextLevelTitle && (
+                    <span className="font-normal text-muted"> → {tree.nextLevelTitle}</span>
+                  )}
+                </p>
+                <div
+                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-3"
+                  role="progressbar"
+                  aria-valuenow={tree ? tree.progressPercent : pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={next ? `Tiến độ lên hạng ${next.name}` : "Tiến độ cây ảo"}
+                >
+                  <div
+                    className="h-full rounded-full bg-brand"
+                    style={{ width: `${tree ? tree.progressPercent : pct}%` }}
+                  />
+                </div>
+                <p className="mt-2 text-[13px] leading-5 text-muted">
+                  {tree
+                    ? tree.isMaxLevel
+                      ? "Cây ảo đã đạt cấp tối đa"
+                      : `Cần ${fmt(tree.upgradeCost ?? 0)} điểm tiêu dùng để nâng cấp tiếp`
+                    : next
+                      ? `Cần thêm ${fmt(need)} điểm để lên hạng ${next.name}`
+                      : "Đã đạt hạng cao nhất"}
+                  {" · "}
+                  đã chi {fmt(spentTotal)} điểm
+                </p>
+              </>
+            )}
           </div>
         </div>
 
@@ -397,36 +449,40 @@ export default function Rewards() {
           totalCount={liveRewardsUser ? filteredLiveGifts.length : offlineSorted.length}
           countLabel="phần quà"
         >
-          <select
-            className="input h-9 text-xs"
-            value={giftTypeFilter}
-            onChange={(e) => {
-              setGiftTypeFilter(e.target.value)
-              setGiftPage(1)
-            }}
-            aria-label="Lọc loại quà"
-          >
-            <option value="">Tất cả loại quà</option>
-            <option value="Physical">Quà vật lý</option>
-            <option value="Voucher">E-Voucher</option>
-          </select>
-          <select
-            className="input h-9 text-xs"
-            value={giftSort}
-            onChange={(e) => {
-              const v = e.target.value
-              setGiftSort(v === "points_desc" ? "points_desc" : v === "newest" ? "newest" : "points_asc")
-              setGiftPage(1)
-            }}
-            aria-label="Sắp xếp quà tặng"
-          >
-            <option value="points_asc">Điểm tăng dần</option>
-            <option value="points_desc">Điểm giảm dần</option>
-            <option value="newest">Mới nhất</option>
-          </select>
+          <div className="w-full md:w-[11rem]">
+            <select
+              className="input"
+              value={giftTypeFilter}
+              onChange={(e) => {
+                setGiftTypeFilter(e.target.value)
+                setGiftPage(1)
+              }}
+              aria-label="Lọc loại quà"
+            >
+              <option value="">Tất cả loại quà</option>
+              <option value="Physical">Quà vật lý</option>
+              <option value="Voucher">E-Voucher</option>
+            </select>
+          </div>
+          <div className="w-full md:w-[11rem]">
+            <select
+              className="input"
+              value={giftSort}
+              onChange={(e) => {
+                const v = e.target.value
+                setGiftSort(v === "points_desc" ? "points_desc" : v === "newest" ? "newest" : "points_asc")
+                setGiftPage(1)
+              }}
+              aria-label="Sắp xếp quà tặng"
+            >
+              <option value="points_asc">Điểm tăng dần</option>
+              <option value="points_desc">Điểm giảm dần</option>
+              <option value="newest">Mới nhất</option>
+            </select>
+          </div>
         </SearchFilterBar>
 
-        {liveRewardsUser ? (
+        {liveRewardsUser || (isGuest && liveGiftsLoaded) ? (
           loading && gifts.length === 0 ? (
             <p className="card mt-5 px-5 py-8 text-center text-sm text-muted">
               Đang tải danh mục quà từ máy chủ...
@@ -441,7 +497,7 @@ export default function Rewards() {
                 {pagedLiveGifts.map((g) => {
                 const enough = spend >= g.pointsRequired
                 const soldOut = !g.inStock || g.stockQuantity <= 0
-                const can = enough && !soldOut && redeemingId !== g.id
+                const can = isGuest ? !soldOut : enough && !soldOut && redeemingId !== g.id
                 const isPhysical = g.type === "Physical"
                 const showingPrompt = addressPromptId === g.id
 
@@ -519,13 +575,13 @@ export default function Rewards() {
                         <div>
                           <p
                             className={`text-[15px] leading-6 font-bold tabular-nums ${
-                              can ? "text-brand" : "text-muted"
+                              isGuest || can ? "text-brand" : "text-muted"
                             }`}
                           >
                             {fmt(g.pointsRequired)}{" "}
                             <span className="text-xs font-medium">điểm</span>
                           </p>
-                          {!enough && (
+                          {!isGuest && !enough && (
                             <p className="text-xs text-muted">
                               Thiếu {fmt(g.pointsRequired - spend)} điểm
                             </p>
@@ -538,6 +594,10 @@ export default function Rewards() {
                             disabled={!can}
                             onClick={() => {
                               if (!can) return
+                              if (isGuest) {
+                                openAuthPopup("login")
+                                return
+                              }
                               if (isPhysical) {
                                 setAddressPromptId(g.id)
                                 setNotice(null)
@@ -551,7 +611,9 @@ export default function Rewards() {
                               ? "Đang xử lý..."
                               : soldOut
                                 ? "Hết hàng"
-                                : "Đổi ngay"}
+                                : isGuest
+                                  ? "Đăng nhập để đổi"
+                                  : "Đổi ngay"}
                           </button>
                         )}
                       </div>
@@ -565,8 +627,6 @@ export default function Rewards() {
                 pageSize={giftPageSize}
                 totalCount={filteredLiveGifts.length}
                 onPageChange={setGiftPage}
-                onPageSizeChange={setGiftPageSize}
-                pageSizeOptions={[6, 12, 24]}
                 itemLabel="phần quà"
               />
             </>
@@ -615,12 +675,12 @@ export default function Rewards() {
                       <div>
                         <p
                           className={`text-[15px] leading-6 font-bold tabular-nums ${
-                            can ? "text-brand" : "text-muted"
+                            isGuest || can ? "text-brand" : "text-muted"
                           }`}
                         >
                           {fmt(r.cost)} <span className="text-xs font-medium">điểm</span>
                         </p>
-                        {!enough && (
+                        {!isGuest && !enough && (
                           <p className="text-xs text-muted">
                             Thiếu {fmt(r.cost - spend)} điểm
                           </p>
@@ -629,13 +689,17 @@ export default function Rewards() {
 
                       <button
                         type="button"
-                        disabled={!can}
+                        disabled={!isGuest && !can}
                         onClick={() => {
+                          if (isGuest) {
+                            openAuthPopup("login")
+                            return
+                          }
                           if (can) setSpend(addSpendPoints(-r.cost))
                         }}
                         className="btn btn-primary h-10 min-w-[104px]"
                       >
-                        {soldOut ? "Hết hàng" : "Đổi ngay"}
+                        {soldOut ? "Hết hàng" : isGuest ? "Đăng nhập để đổi" : "Đổi ngay"}
                       </button>
                     </div>
                   </div>
@@ -648,8 +712,6 @@ export default function Rewards() {
               pageSize={giftPageSize}
               totalCount={offlineSorted.length}
               onPageChange={setGiftPage}
-              onPageSizeChange={setGiftPageSize}
-              pageSizeOptions={[6, 12, 24]}
               itemLabel="phần quà"
             />
           </>
@@ -721,8 +783,6 @@ export default function Rewards() {
             pageSize={redPageSize}
             totalCount={redTotal}
             onPageChange={setRedPage}
-            onPageSizeChange={setRedPageSize}
-            pageSizeOptions={[5, 10, 20]}
             itemLabel="đơn đổi quà"
           />
         </section>

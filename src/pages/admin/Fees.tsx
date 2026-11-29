@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react"
 import { CheckCircle2, Lock, Pencil, Plus, RefreshCw, ShieldAlert, X } from "lucide-react"
-import { Field, PageHead, Stat, Status, Table, Td } from "@/components/admin/ui"
+import { Field, FormRequiredLegend, PageHead, Stat, StatRow, Status, Table, Td } from "@/components/admin/ui"
 import { fmtInt, fmtVnd } from "@/data/ops"
+import { initApiLoading, initApiState } from "@/lib/hydration"
 import {
   CANONICAL_FALLBACK_PACKAGES,
   createAdminServicePackage,
@@ -11,7 +12,7 @@ import {
   type AdminServicePackageDto,
   type UpsertServicePackageRequest,
 } from "@/lib/servicePackageApi"
-import { getAccessToken } from "@/lib/session"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 
 type PackageFormState = {
   packageId: string | null
@@ -97,11 +98,11 @@ const ROLE_LABEL: Record<string, string> = {
  *   - `PUT /api/v1/admin/service-packages/{packageId}` (STT 125)
  *   - `PATCH /api/v1/admin/service-packages/{packageId}/status` (STT 126) */
 export default function Fees() {
-  const [packages, setPackages] = useState<AdminServicePackageDto[]>(
-    () => CANONICAL_FALLBACK_PACKAGES,
+  const [packages, setPackages] = useState<AdminServicePackageDto[]>(() =>
+    initApiState([], CANONICAL_FALLBACK_PACKAGES),
   )
   const [roleFilter, setRoleFilter] = useState<string>("")
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => initApiLoading(true))
   const [flash, setFlash] = useState("")
   const [errMsg, setErrMsg] = useState("")
 
@@ -120,7 +121,7 @@ export default function Fees() {
         setPackages(res.data)
       }
     } catch (e) {
-      if (getAccessToken()) {
+      if (getAccessToken() || hasLiveBackendAuth()) {
         setErrMsg(
           e instanceof Error ? e.message : "Không thể tải danh sách gói dịch vụ từ máy chủ.",
         )
@@ -151,7 +152,7 @@ export default function Fees() {
     setFlash("")
     const nextActive = !pkg.isActive
     try {
-      if (!getAccessToken()) {
+      if (!getAccessToken() && !hasLiveBackendAuth()) {
         setPackages((prev) =>
           prev.map((item) =>
             item.id === pkg.id ? { ...item, isActive: nextActive } : item,
@@ -182,18 +183,31 @@ export default function Fees() {
 
     const code = editing.packageCode.trim().toUpperCase()
     const name = editing.packageName.trim()
+    const description = editing.description.trim()
     const price = Number(editing.priceVnd)
     const duration = Number(editing.durationDays)
     const displayOrder = Number(editing.displayOrder) || 10
-    const multiplier = Number(editing.dailyPointMultiplier) || 1.0
-    const boost = Number(editing.mapPriorityBoost) || 0
+    const multiplier = Number(editing.dailyPointMultiplier)
+    const boost = Number(editing.mapPriorityBoost)
 
     if (!/^[A-Z0-9_-]{3,40}$/.test(code)) {
       setFormErr("Mã gói chỉ gồm chữ in hoa, số, dấu '-' hoặc '_' (3–40 ký tự).")
       return
     }
-    if (name.length < 3) {
-      setFormErr("Tên gói dịch vụ phải từ 3 ký tự trở lên.")
+    if (name.length < 2 || name.length > 120) {
+      setFormErr("Tên gói dịch vụ phải từ 2 đến 120 ký tự.")
+      return
+    }
+    if (description.length > 500) {
+      setFormErr("Mô tả gói dịch vụ không được vượt quá 500 ký tự.")
+      return
+    }
+    if (!Number.isFinite(multiplier) || multiplier < 1 || multiplier > 10) {
+      setFormErr("Hệ số nhân điểm hằng ngày phải nằm trong khoảng 1 đến 10.")
+      return
+    }
+    if (!Number.isInteger(boost) || boost < 0 || boost > 1000) {
+      setFormErr("Điểm ưu tiên hiển thị trên bản đồ phải là số nguyên từ 0 đến 1000.")
       return
     }
     if (editing.isDefaultFree || code === "BASIC") {
@@ -235,7 +249,7 @@ export default function Fees() {
 
     setSaving(true)
     try {
-      if (!getAccessToken()) {
+      if (!getAccessToken() && !hasLiveBackendAuth()) {
         if (editing.packageId) {
           setPackages((prev) =>
             prev.map((item) =>
@@ -318,12 +332,12 @@ export default function Fees() {
       />
 
       {/* Dải KPI tổng quan biểu phí */}
-      <div className="grid gap-6 border-b border-line-soft pb-6 sm:grid-cols-2 lg:grid-cols-4">
+      <StatRow>
         <Stat label="Số gói trong catalog" value={fmtInt(packages.length)} note="Gồm gói mặc định & trả phí" />
         <Stat label="Thuê bao đang hoạt động" value={fmtInt(totalSubscribers)} note="Tất cả vai trò" />
         <Stat label="Đơn thanh toán thành công" value={fmtInt(totalPaidOrders)} note="Qua VietQR Động" />
         <Stat label="Doanh thu gói nội bộ" value={fmtVnd(totalRevenue)} note="Đã đối soát" />
-      </div>
+      </StatRow>
 
       {/* Khuyến cáo Grandfathering BR-PAY-05 */}
       <div className="flex items-start gap-3 rounded-xl border border-brand/25 bg-brand/6 px-4 py-3 text-xs leading-5 text-brand-deep">
@@ -370,6 +384,101 @@ export default function Fees() {
         ))}
       </div>
 
+      <ul className="flex flex-col gap-3 md:hidden">
+        {filteredPackages.map((pkg) => {
+          const isBasicLocked = pkg.isDefaultFree || pkg.packageCode.toUpperCase() === "BASIC"
+          return (
+            <li key={pkg.id} className="card flex flex-col gap-3 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
+                    <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-brand-deep">
+                      {pkg.packageCode}
+                    </span>
+                    <span>{pkg.packageName}</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {ROLE_LABEL[pkg.targetRole] ?? pkg.targetRole}
+                    {pkg.requiresVerifiedKyb ? " · Bắt buộc KYB Verified" : ""}
+                  </p>
+                </div>
+                <Status tone={pkg.isActive ? "ok" : "off"}>
+                  {pkg.isActive ? "Đang mở bán" : "Tạm ngừng"}
+                </Status>
+              </div>
+              {pkg.description && (
+                <p className="text-xs leading-5 text-muted">{pkg.description}</p>
+              )}
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                <span className="text-base font-bold text-ink tabular-nums">
+                  {pkg.priceVnd === 0 ? "0 đ (Mặc định)" : fmtVnd(pkg.priceVnd)}
+                  <span className="ml-1 text-xs font-normal text-muted">
+                    / {pkg.durationDays === 0 ? "Vĩnh viễn" : `${pkg.durationDays} ngày`}
+                  </span>
+                </span>
+                <span className="text-muted tabular-nums">
+                  {fmtInt(pkg.activeSubscribersCount)} dùng · {fmtVnd(pkg.totalRevenueVnd)}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1 text-[11px]">
+                {pkg.features.adFree && (
+                  <span className="rounded bg-brand/10 px-1.5 py-0.5 font-semibold text-brand-deep">
+                    Tắt QC
+                  </span>
+                )}
+                {pkg.features.dailyPointMultiplier > 1 && (
+                  <span className="rounded bg-surface-2 px-1.5 py-0.5 font-semibold text-ink">
+                    x{pkg.features.dailyPointMultiplier} điểm
+                  </span>
+                )}
+                {pkg.features.verifiedBlueBadge && (
+                  <span className="rounded bg-sky-100 px-1.5 py-0.5 font-semibold text-sky-800">
+                    Tích xanh
+                  </span>
+                )}
+                {pkg.features.featuredMapMarker && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+                    Ghim +{pkg.features.mapPriorityBoost}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2 border-t border-line-soft pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormErr("")
+                    setEditing(emptyFormState(pkg))
+                  }}
+                  className="btn-outline inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 px-3 text-xs font-semibold"
+                >
+                  <Pencil className="size-3.5" />
+                  Sửa gói
+                </button>
+                {isBasicLocked ? (
+                  <span className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line bg-surface-2 px-3 text-xs font-medium text-muted">
+                    <Lock className="size-3.5" />
+                    Khóa
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleStatus(pkg)}
+                    className={`inline-flex min-h-9 items-center justify-center rounded-lg border px-3 text-xs font-semibold ${
+                      pkg.isActive
+                        ? "border-warn/30 text-warn hover:bg-warn/10"
+                        : "border-brand/30 text-brand-deep hover:bg-brand/10"
+                    }`}
+                  >
+                    {pkg.isActive ? "Tạm ngừng" : "Mở bán"}
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+
+      <div className="hidden md:block">
       <Table
         head={[
           "Mã & Tên gói",
@@ -495,6 +604,7 @@ export default function Fees() {
           )
         })}
       </Table>
+      </div>
 
       {/* Modal tạo / cập nhật gói dịch vụ */}
       {editing && (
@@ -505,6 +615,7 @@ export default function Fees() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
         >
           <form
+            noValidate
             onSubmit={(e) => void handleSaveForm(e)}
             className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-line bg-white p-5 shadow-2xl md:p-6"
           >
@@ -523,9 +634,10 @@ export default function Fees() {
             <h2 className="mt-1 text-lg font-bold text-ink">
               {editing.packageId ? `Cập nhật gói ${editing.packageCode}` : "Tạo gói dịch vụ mới"}
             </h2>
+            <FormRequiredLegend className="mt-1" />
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Field label="Mã gói (packageCode)">
+              <Field label="Mã gói (packageCode)" required>
                 <input
                   className="input font-mono uppercase"
                   value={editing.packageCode}
@@ -537,7 +649,7 @@ export default function Fees() {
                 />
               </Field>
 
-              <Field label="Tên hiển thị">
+              <Field label="Tên hiển thị" required>
                 <input
                   className="input"
                   value={editing.packageName}
@@ -546,7 +658,7 @@ export default function Fees() {
                 />
               </Field>
 
-              <Field label="Đối tượng áp dụng">
+              <Field label="Đối tượng áp dụng" required>
                 <select
                   className="input"
                   value={editing.targetRole}
@@ -564,7 +676,7 @@ export default function Fees() {
                 </select>
               </Field>
 
-              <Field label="Hạng quyền lợi (tierName)">
+              <Field label="Hạng quyền lợi (tierName)" required>
                 <select
                   className="input"
                   value={editing.tierName}
@@ -579,6 +691,7 @@ export default function Fees() {
 
               <Field
                 label="Đơn giá (VNĐ)"
+                required
                 hint={editing.isDefaultFree ? "Gói BASIC cố định 0 đ" : "Tối thiểu 2.000 VNĐ cho VietQR PayOS"}
               >
                 <input
@@ -594,6 +707,7 @@ export default function Fees() {
 
               <Field
                 label="Chu kỳ hiệu lực (Ngày)"
+                required
                 hint={editing.isDefaultFree ? "Gói mặc định = 0 ngày" : "Từ 1 đến 730 ngày"}
               >
                 <input
@@ -607,7 +721,7 @@ export default function Fees() {
                 />
               </Field>
 
-              <Field label="Hệ số điểm điểm danh">
+              <Field label="Hệ số điểm điểm danh" required>
                 <input
                   type="number"
                   step="0.1"
@@ -621,7 +735,7 @@ export default function Fees() {
                 />
               </Field>
 
-              <Field label="Điểm cộng ưu tiên bản đồ">
+              <Field label="Điểm cộng ưu tiên bản đồ" required>
                 <input
                   type="number"
                   min="0"

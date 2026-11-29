@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react"
-import PaginationBar, { extractPagedMeta } from "@/components/PaginationBar"
-import { Empty, Field, PageHead, Stat, Status, Table, Td } from "@/components/admin/ui"
+import { X } from "lucide-react"
+import PaginationBar, { extractPagedMeta, FIXED_PAGE_SIZE } from "@/components/PaginationBar"
+import { Empty, Field, PageHead, Stat, StatRow, Status, Table, Td } from "@/components/admin/ui"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
-import { FLOWS } from "@/data/cashflow"
 import { MY_HANDOVERS } from "@/data/handover"
 import { ACCOUNTS, STATS, fmtInt, fmtVnd } from "@/data/ops"
+import { hasLiveBackendAuth } from "@/lib/session"
+import { initApiState, isSsrSmokeTest } from "@/lib/hydration"
 import {
   exportAdminReportBlob,
   getAdminAuditLogs,
@@ -14,6 +16,10 @@ import {
   type ReportDatasetType,
   type ReportExportFormat,
 } from "@/lib/governanceApi"
+import {
+  getAdminReconciliationLedger,
+  type ReconciliationLedgerItemDto,
+} from "@/lib/servicePackageApi"
 
 type Row = Record<string, string | number>
 
@@ -53,16 +59,8 @@ const FALLBACK_SHEETS: Record<
   cashflow: {
     label: "Đối soát dòng tiền & Phí dịch vụ VietQR",
     desc: "Biên nhận giao dịch hoàn tất và hoá đơn gói dịch vụ nền tảng.",
-    head: ["Ngày", "Mã giao dịch", "Mã bàn giao", "Loại", "Số tiền", "Đối tác"],
-    rows: () =>
-      FLOWS.map((f) => ({
-        Ngày: f.date,
-        "Mã giao dịch": f.id,
-        "Mã bàn giao": f.handoverId,
-        Loại: f.kind,
-        "Số tiền": f.amount,
-        "Đối tác": f.party,
-      })),
+    head: ["Mã đối soát", "Người thanh toán", "Gói dịch vụ", "Số tiền nhận", "Trạng thái"],
+    rows: () => [],
   },
   audit: {
     label: "Nhật ký kiểm toán hệ thống (Audit Logs)",
@@ -142,6 +140,14 @@ function downloadFallbackCsv(sheet: ReportDatasetType, fromDate: string, toDate:
   triggerBlobDownload(blob, `ecolink-${sheet}-${fromDate || "all"}-${toDate || "now"}.csv`)
 }
 
+function formatIsoDateOffset(daysOffset: number): string {
+  const dt = new Date(Date.now() + daysOffset * 86_400_000)
+  const y = dt.getFullYear()
+  const m = String(dt.getMonth() + 1).padStart(2, "0")
+  const d = String(dt.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
 /**
  * A-02 Xuất báo cáo dữ liệu (CSV / XLSX) & Tra cứu Nhật ký kiểm toán bất biến (Audit Log).
  *
@@ -150,30 +156,46 @@ function downloadFallbackCsv(sheet: ReportDatasetType, fromDate: string, toDate:
  */
 export default function Reports() {
   const [tab, setTab] = useState<"export" | "audit">("export")
-  const [fromDate, setFromDate] = useState("2026-09-01")
-  const [toDate, setToDate] = useState("2026-11-30")
+  const [fromDate, setFromDate] = useState(() => formatIsoDateOffset(-30))
+  const [toDate, setToDate] = useState(() => formatIsoDateOffset(0))
   const [format, setFormat] = useState<ReportExportFormat>("csv")
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [flash, setFlash] = useState("")
+  const [errMsg, setErrMsg] = useState("")
 
   // Số liệu tổng quan đồng bộ từ A-01
-  const [kpi, setKpi] = useState({
-    users: STATS.users,
-    handovers30d: STATS.handovers30d,
-    gross30d: STATS.gross30d,
-    fee30d: STATS.fee30d,
-  })
+  const [kpi, setKpi] = useState(() =>
+    initApiState(
+      { users: 0, handovers30d: 0, gross30d: 0, fee30d: 0 },
+      {
+        users: STATS.users,
+        handovers30d: STATS.handovers30d,
+        gross30d: STATS.gross30d,
+        fee30d: STATS.fee30d,
+      },
+    ),
+  )
 
-  // Trạng thái tab Audit Logs
-  const [auditLogs, setAuditLogs] = useState<AuditLogItemDto[]>(FALLBACK_AUDIT_LOGS)
-  const [auditTotal, setAuditTotal] = useState<number>(FALLBACK_AUDIT_LOGS.length)
+  // Trạng thái tab Audit Logs — mặc định không giới hạn ngày hẹp để luôn hiện các bản ghi mới nhất hôm nay
+  const [auditLogs, setAuditLogs] = useState<AuditLogItemDto[]>(() =>
+    initApiState([], FALLBACK_AUDIT_LOGS),
+  )
+  const [auditTotal, setAuditTotal] = useState<number>(() =>
+    initApiState(0, FALLBACK_AUDIT_LOGS.length),
+  )
+  const [auditFromDate, setAuditFromDate] = useState("")
+  const [auditToDate, setAuditToDate] = useState("")
+  const [auditErr, setAuditErr] = useState("")
   const [actionFilter, setActionFilter] = useState("")
   const [keyword, setKeyword] = useState("")
   const debouncedKeyword = useDebouncedValue(keyword, 300)
   const [page, setPage] = useState(1)
   const [selectedLog, setSelectedLog] = useState<AuditLogItemDto | null>(null)
+  const [ledgerPreview, setLedgerPreview] = useState<ReconciliationLedgerItemDto[]>([])
+  const [ledgerErr, setLedgerErr] = useState("")
 
   useEffect(() => {
+    if (isSsrSmokeTest()) return
     let cancelled = false
     getAdminKpiSummary("30d")
       .then((res) => {
@@ -185,43 +207,82 @@ export default function Reports() {
           fee30d: res.data.platformFeeRevenueVnd + res.data.vietQrServiceRevenueVnd,
         })
       })
-      .catch(() => {
-        // Giữ fallback STATS
+      .catch((err) => {
+        if (!cancelled && hasLiveBackendAuth()) {
+          setErrMsg(
+            err instanceof Error ? err.message : "Không thể tải số liệu tổng quan báo cáo.",
+          )
+        }
+      })
+
+    getAdminReconciliationLedger({ pageNumber: 1, pageSize: 8 })
+      .then((res) => {
+        if (cancelled || !res.data?.items?.items) return
+        setLedgerPreview(res.data.items.items)
+      })
+      .catch((err) => {
+        if (!cancelled && hasLiveBackendAuth()) {
+          setLedgerErr(
+            err instanceof Error ? err.message : "Không thể tải bảng xem trước đối soát dòng tiền.",
+          )
+        }
       })
     return () => {
       cancelled = true
     }
   }, [])
 
-  const loadAuditLogs = (targetPage = page, targetKeyword = debouncedKeyword) => {
+  const loadAuditLogs = (
+    targetPage = page,
+    targetKeyword = debouncedKeyword,
+    targetFrom = auditFromDate,
+    targetTo = auditToDate,
+    targetAction = actionFilter,
+  ) => {
+    setAuditErr("")
+    if (targetFrom && targetTo && targetFrom > targetTo) {
+      setAuditErr("Khoảng thời gian tra cứu không hợp lệ: Từ ngày không được lớn hơn Đến ngày.")
+      return
+    }
     getAdminAuditLogs({
-      action: actionFilter || undefined,
+      action: targetAction || undefined,
       keyword: targetKeyword.trim() || undefined,
-      fromDate: fromDate || undefined,
-      toDate: toDate || undefined,
+      fromDate: targetFrom || undefined,
+      toDate: targetTo || undefined,
       pageNumber: targetPage,
-      pageSize: 15,
+      pageSize: FIXED_PAGE_SIZE,
     })
       .then((res) => {
         if (!res.data) return
         setAuditLogs(res.data.items)
         setAuditTotal(extractPagedMeta(res.data).totalCount)
       })
-      .catch(() => {
-        // Giữ dữ liệu mẫu khi chưa đăng nhập Admin
+      .catch((err) => {
+        if (hasLiveBackendAuth()) {
+          setAuditErr(
+            err instanceof Error
+              ? err.message
+              : "Không thể tải nhật ký kiểm toán từ máy chủ lúc này.",
+          )
+        }
       })
   }
 
   useEffect(() => {
     if (tab === "audit") {
-      loadAuditLogs(page, debouncedKeyword)
+      loadAuditLogs(page, debouncedKeyword, auditFromDate, auditToDate, actionFilter)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, page, actionFilter, debouncedKeyword])
+  }, [tab, page, actionFilter, debouncedKeyword, auditFromDate, auditToDate])
 
   const handleExport = async (dataset: ReportDatasetType) => {
-    setBusyKey(dataset)
+    setErrMsg("")
     setFlash("")
+    if (fromDate && toDate && fromDate > toDate) {
+      setErrMsg("Khoảng thời gian không hợp lệ: Từ ngày không được lớn hơn Đến ngày.")
+      return
+    }
+    setBusyKey(dataset)
     try {
       const { blob, fileName, rowCount } = await exportAdminReportBlob({
         dataset,
@@ -234,7 +295,15 @@ export default function Reports() {
         `Đã trích xuất ${fileName} (${rowCount} dòng, đã ẩn danh PII theo BR-ADM-06 và ghi nhận Audit Log).`,
       )
       if (tab === "audit") loadAuditLogs(1)
-    } catch {
+    } catch (err) {
+      if (hasLiveBackendAuth()) {
+        setErrMsg(
+          err instanceof Error
+            ? err.message
+            : "Không thể trích xuất báo cáo từ máy chủ lúc này.",
+        )
+        return
+      }
       downloadFallbackCsv(dataset, fromDate, toDate)
       setFlash(
         `Đã tải bản trích xuất CSV cục bộ cho "${FALLBACK_SHEETS[dataset].label}" (đã che dấu PII chuẩn BR-ADM-06).`,
@@ -252,12 +321,12 @@ export default function Reports() {
         body="Trích xuất dữ liệu vận hành ra chuẩn CSV (UTF-8 BOM) hoặc Excel (.xlsx) có che dấu thông tin định danh cá nhân (PII), đồng thời tra cứu sổ cái kiểm toán bất biến."
       />
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <StatRow>
         <Stat label="Tài khoản hệ thống" value={fmtInt(kpi.users)} />
         <Stat label="Giao dịch 30 ngày" value={fmtInt(kpi.handovers30d)} />
         <Stat label="Giá trị 30 ngày" value={fmtVnd(kpi.gross30d)} />
         <Stat label="Doanh thu & phí" value={fmtVnd(kpi.fee30d)} />
-      </div>
+      </StatRow>
 
       <div className="flex flex-wrap gap-2 border-b border-line pb-3" role="tablist">
         <button
@@ -265,7 +334,7 @@ export default function Reports() {
           role="tab"
           aria-selected={tab === "export"}
           onClick={() => setTab("export")}
-          className={`h-10 rounded-lg px-4 text-[13px] font-semibold transition-colors ${
+          className={`min-h-10 rounded-xl px-4 text-xs font-semibold transition-colors sm:text-[13px] ${
             tab === "export"
               ? "bg-brand text-white"
               : "border border-line bg-white text-body hover:bg-surface-2"
@@ -278,7 +347,7 @@ export default function Reports() {
           role="tab"
           aria-selected={tab === "audit"}
           onClick={() => setTab("audit")}
-          className={`h-10 rounded-lg px-4 text-[13px] font-semibold transition-colors ${
+          className={`min-h-10 rounded-xl px-4 text-xs font-semibold transition-colors sm:text-[13px] ${
             tab === "audit"
               ? "bg-brand text-white"
               : "border border-line bg-white text-body hover:bg-surface-2"
@@ -290,22 +359,22 @@ export default function Reports() {
 
       {tab === "export" ? (
         <>
-          <section className="card flex flex-col gap-4 p-5 md:p-6">
-            <div className="flex flex-wrap items-end gap-5">
+          <section className="card flex flex-col gap-4 p-4 sm:p-5 md:p-6">
+            <div className="flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-end lg:gap-5">
               <Field
                 label="Khoảng thời gian trích xuất"
                 hint="Áp dụng lọc dữ liệu trên máy chủ và ghi dấu vào Nhật ký kiểm toán."
               >
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   <input
-                    className="input w-44"
+                    className="input h-11 w-full sm:w-44"
                     type="date"
                     value={fromDate}
                     onChange={(e) => setFromDate(e.target.value)}
                     aria-label="Từ ngày"
                   />
                   <input
-                    className="input w-44"
+                    className="input h-11 w-full sm:w-44"
                     type="date"
                     value={toDate}
                     onChange={(e) => setToDate(e.target.value)}
@@ -322,7 +391,7 @@ export default function Reports() {
                       type="button"
                       onClick={() => setFormat(fmt)}
                       aria-pressed={format === fmt}
-                      className={`h-12 rounded-lg border px-4 text-[13px] font-semibold uppercase transition-colors ${
+                      className={`h-11 rounded-xl border px-4 text-[13px] font-semibold uppercase transition-colors ${
                         format === fmt
                           ? "border-brand bg-brand text-white"
                           : "border-line bg-surface text-body hover:bg-surface-2"
@@ -343,7 +412,7 @@ export default function Reports() {
                   return (
                     <li
                       key={key}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3.5"
+                      className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-ink">{s.label}</p>
@@ -353,7 +422,7 @@ export default function Reports() {
                         type="button"
                         disabled={loading}
                         onClick={() => handleExport(key)}
-                        className="btn-outline h-10 shrink-0 px-4 text-[13px]"
+                        className="btn-outline h-10 w-full shrink-0 px-4 text-[13px] sm:w-auto"
                       >
                         {loading ? "Đang xuất..." : `Tải ${format.toUpperCase()}`}
                       </button>
@@ -363,6 +432,14 @@ export default function Reports() {
               </ul>
             </div>
 
+            {errMsg && (
+              <p
+                role="alert"
+                className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-2.5 text-[13px] font-semibold text-warn"
+              >
+                {errMsg}
+              </p>
+            )}
             {flash && (
               <p role="status" className="text-[13px] font-semibold text-brand">
                 {flash}
@@ -375,28 +452,90 @@ export default function Reports() {
               Xem trước dữ liệu đối soát dòng tiền
             </h2>
             <p className="mt-1 text-sm text-muted">
-              Xem trước cấu trúc bản ghi tài chính trước khi mở trong Excel, Google Sheets hoặc LibreOffice.
+              8 giao dịch gói dịch vụ &amp; VietQR gần nhất từ sổ đối soát hệ thống.
             </p>
+            {ledgerErr && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl border border-warn/30 bg-warn/5 px-4 py-2.5 text-[13px] font-semibold text-warn"
+              >
+                {ledgerErr}
+              </p>
+            )}
             <div className="mt-4">
-              <Table head={["Ngày", "Mã bàn giao", "Loại", "Số tiền"]}>
-                {FALLBACK_SHEETS.cashflow.rows().map((r, i) => (
-                  <tr key={i}>
-                    <Td className="tabular-nums whitespace-nowrap">{r["Ngày"]}</Td>
-                    <Td className="tabular-nums whitespace-nowrap">{r["Mã bàn giao"]}</Td>
-                    <Td className="whitespace-nowrap">{r["Loại"]}</Td>
-                    <Td className="tabular-nums">{fmtVnd(Number(r["Số tiền"]))}</Td>
-                  </tr>
-                ))}
-              </Table>
+              {ledgerPreview.length === 0 ? (
+                <Empty>Chưa có bản ghi đối soát dòng tiền nào từ Backend.</Empty>
+              ) : (
+                <>
+                  <ul className="flex flex-col gap-3 md:hidden">
+                    {ledgerPreview.map((r, i) => (
+                      <li key={r.referenceCode || String(i)} className="card flex flex-col gap-2 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-bold text-ink">{r.referenceCode}</p>
+                            <p className="mt-0.5 font-semibold text-ink break-words">
+                              {r.payerName || "—"}
+                            </p>
+                          </div>
+                          <Status
+                            tone={
+                              r.reconciliationStatus === "Matched"
+                                ? "ok"
+                                : r.reconciliationStatus === "Anomaly"
+                                  ? "off"
+                                  : "wait"
+                            }
+                          >
+                            {r.reconciliationStatus}
+                          </Status>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                          <span>{r.packageName || r.packageCode}</span>
+                          <span className="font-bold tabular-nums text-brand-deep">
+                            {fmtVnd(r.paidAmountVnd)}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="hidden md:block">
+                    <Table head={["Mã đối soát", "Người thanh toán", "Gói dịch vụ", "Số tiền nhận", "Trạng thái"]}>
+                      {ledgerPreview.map((r, i) => (
+                        <tr key={r.referenceCode || String(i)}>
+                          <Td className="font-mono text-xs font-semibold whitespace-nowrap text-ink">
+                            {r.referenceCode}
+                          </Td>
+                          <Td>{r.payerName || "—"}</Td>
+                          <Td className="whitespace-nowrap">{r.packageName || r.packageCode}</Td>
+                          <Td className="tabular-nums whitespace-nowrap">{fmtVnd(r.paidAmountVnd)}</Td>
+                          <Td className="whitespace-nowrap">
+                            <Status
+                              tone={
+                                r.reconciliationStatus === "Matched"
+                                  ? "ok"
+                                  : r.reconciliationStatus === "Anomaly"
+                                    ? "off"
+                                    : "wait"
+                              }
+                            >
+                              {r.reconciliationStatus}
+                            </Status>
+                          </Td>
+                        </tr>
+                      ))}
+                    </Table>
+                  </div>
+                </>
+              )}
             </div>
           </section>
         </>
       ) : (
         <section className="flex flex-col gap-5">
-          <div className="card flex flex-wrap items-end gap-3 p-4">
+          <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
             <Field label="Tìm từ khoá">
               <input
-                className="input w-64"
+                className="input h-11 w-full lg:w-64"
                 type="search"
                 value={keyword}
                 onChange={(e) => {
@@ -408,7 +547,7 @@ export default function Reports() {
             </Field>
             <Field label="Loại hành động">
               <select
-                className="input w-56"
+                className="input h-11 w-full lg:w-60"
                 value={actionFilter}
                 onChange={(e) => {
                   setActionFilter(e.target.value)
@@ -416,113 +555,256 @@ export default function Reports() {
                 }}
               >
                 <option value="">Tất cả hành động</option>
-                <option value="LOCK_ACCOUNT">LOCK_ACCOUNT</option>
-                <option value="UNLOCK_ACCOUNT">UNLOCK_ACCOUNT</option>
-                <option value="DEACTIVATE_ACCOUNT">DEACTIVATE_ACCOUNT</option>
-                <option value="CREATE_STAFF">CREATE_STAFF</option>
-                <option value="UPDATE_STAFF_PERMISSIONS">UPDATE_STAFF_PERMISSIONS</option>
-                <option value="EXPORT_REPORT">EXPORT_REPORT</option>
+                <optgroup label="Nhân sự, Tài khoản &amp; Phân quyền">
+                  <option value="CREATE_STAFF">CREATE_STAFF</option>
+                  <option value="UPDATE_STAFF">UPDATE_STAFF</option>
+                  <option value="UPDATE_STAFF_STATUS">UPDATE_STAFF_STATUS</option>
+                  <option value="UPDATE_STAFF_PERMISSIONS">UPDATE_STAFF_PERMISSIONS</option>
+                  <option value="LOCK_ACCOUNT">LOCK_ACCOUNT</option>
+                  <option value="UNLOCK_ACCOUNT">UNLOCK_ACCOUNT</option>
+                  <option value="DEACTIVATE_ACCOUNT">DEACTIVATE_ACCOUNT</option>
+                  <option value="STAFF_CHECK_IN">STAFF_CHECK_IN</option>
+                  <option value="STAFF_CHECK_OUT">STAFF_CHECK_OUT</option>
+                </optgroup>
+                <optgroup label="Dữ liệu AI, Danh mục &amp; Chính sách">
+                  <option value="REVIEW_AI_FEEDBACK">REVIEW_AI_FEEDBACK</option>
+                  <option value="ASSIGN_GROUND_TRUTH_LABEL">ASSIGN_GROUND_TRUTH_LABEL</option>
+                  <option value="BATCH_ASSIGN_AI_LABELS">BATCH_ASSIGN_AI_LABELS</option>
+                  <option value="CREATE_AI_DATASET_VERSION">CREATE_AI_DATASET_VERSION</option>
+                  <option value="EXPORT_AI_DATASET_VERSION">EXPORT_AI_DATASET_VERSION</option>
+                  <option value="CREATE_WASTE_CATEGORY">CREATE_WASTE_CATEGORY</option>
+                  <option value="UPDATE_WASTE_CATEGORY">UPDATE_WASTE_CATEGORY</option>
+                  <option value="TOGGLE_WASTE_CATEGORY_STATUS">TOGGLE_WASTE_CATEGORY_STATUS</option>
+                  <option value="PUBLISH_SORTING_RULE">PUBLISH_SORTING_RULE</option>
+                </optgroup>
+                <optgroup label="Khiếu nại, Đánh giá &amp; Nội dung">
+                  <option value="CLAIM_COMPLAINT">CLAIM_COMPLAINT</option>
+                  <option value="RESOLVE_COMPLAINT">RESOLVE_COMPLAINT</option>
+                  <option value="CREATE_REVIEW">CREATE_REVIEW</option>
+                  <option value="DELETE_OWN_REVIEW">DELETE_OWN_REVIEW</option>
+                  <option value="MODERATE_REVIEW">MODERATE_REVIEW</option>
+                  <option value="BLOG_APPROVE">BLOG_APPROVE</option>
+                  <option value="BLOG_REJECT">BLOG_REJECT</option>
+                  <option value="CREATE_PLATFORM_POLICY">CREATE_PLATFORM_POLICY</option>
+                  <option value="UPDATE_PLATFORM_POLICY">UPDATE_PLATFORM_POLICY</option>
+                  <option value="UPDATE_PLATFORM_POLICY_STATUS">UPDATE_PLATFORM_POLICY_STATUS</option>
+                  <option value="DELETE_PLATFORM_POLICY">DELETE_PLATFORM_POLICY</option>
+                </optgroup>
+                <optgroup label="Điểm, Bảng xếp hạng, VietQR &amp; Báo cáo">
+                  <option value="GAMIFICATION_CONFIG_UPDATE">GAMIFICATION_CONFIG_UPDATE</option>
+                  <option value="GAMIFICATION_CONFIG_RESET">GAMIFICATION_CONFIG_RESET</option>
+                  <option value="LEADERBOARD_CYCLE_CREATE">LEADERBOARD_CYCLE_CREATE</option>
+                  <option value="LEADERBOARD_CYCLE_UPDATE">LEADERBOARD_CYCLE_UPDATE</option>
+                  <option value="LEADERBOARD_CYCLE_ACTIVATE">LEADERBOARD_CYCLE_ACTIVATE</option>
+                  <option value="LEADERBOARD_CYCLE_FINALIZE">LEADERBOARD_CYCLE_FINALIZE</option>
+                  <option value="CREATE_SERVICE_PACKAGE">CREATE_SERVICE_PACKAGE</option>
+                  <option value="UPDATE_SERVICE_PACKAGE">UPDATE_SERVICE_PACKAGE</option>
+                  <option value="TOGGLE_SERVICE_PACKAGE_STATUS">TOGGLE_SERVICE_PACKAGE_STATUS</option>
+                  <option value="RESOLVE_PAYMENT_ANOMALY">RESOLVE_PAYMENT_ANOMALY</option>
+                  <option value="EXPORT_RECONCILIATION">EXPORT_RECONCILIATION</option>
+                  <option value="EXPORT_REPORT">EXPORT_REPORT</option>
+                </optgroup>
               </select>
             </Field>
-            <button
-              type="button"
-              onClick={() => {
-                setPage(1)
-                loadAuditLogs(1, keyword)
-              }}
-              className="btn-outline h-12 px-4 text-[13px]"
-            >
-              Tra cứu
-            </button>
-            <span className="ml-auto text-[12px] text-muted">
+            <Field label="Từ ngày">
+              <input
+                className="input h-11 w-full lg:w-40"
+                type="date"
+                value={auditFromDate}
+                onChange={(e) => {
+                  setAuditFromDate(e.target.value)
+                  setPage(1)
+                }}
+                aria-label="Audit Từ ngày"
+              />
+            </Field>
+            <Field label="Đến ngày">
+              <input
+                className="input h-11 w-full lg:w-40"
+                type="date"
+                value={auditToDate}
+                onChange={(e) => {
+                  setAuditToDate(e.target.value)
+                  setPage(1)
+                }}
+                aria-label="Audit Đến ngày"
+              />
+            </Field>
+            <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPage(1)
+                  loadAuditLogs(1, keyword, auditFromDate, auditToDate, actionFilter)
+                }}
+                className="btn-outline h-11 px-4 text-[13px]"
+              >
+                Tra cứu
+              </button>
+              {(keyword || actionFilter || auditFromDate || auditToDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword("")
+                    setActionFilter("")
+                    setAuditFromDate("")
+                    setAuditToDate("")
+                    setPage(1)
+                    loadAuditLogs(1, "", "", "", "")
+                  }}
+                  className="btn-ghost h-11 px-3 text-[13px]"
+                >
+                  Đặt lại
+                </button>
+              )}
+            </div>
+            <span className="text-[12px] text-muted sm:col-span-2 lg:ml-auto">
               Tổng cộng <b className="tabular-nums text-ink">{auditTotal}</b> bản ghi bất biến (BR-ADM-05)
             </span>
           </div>
 
+          {auditErr && (
+            <p
+              role="alert"
+              className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-2.5 text-[13px] font-semibold text-warn"
+            >
+              {auditErr}
+            </p>
+          )}
+
           {auditLogs.length === 0 ? (
             <Empty>Chưa có bản ghi kiểm toán nào khớp bộ lọc hiện tại.</Empty>
           ) : (
-            <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-              <Table head={["Thời gian", "Tác nhân", "Hành động", "Đối tượng", "Lý do", ""]}>
+            <>
+              <ul className="flex flex-col gap-3 md:hidden">
                 {auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <Td className="tabular-nums whitespace-nowrap">
-                      {new Date(log.createdAt).toLocaleString("vi-VN")}
-                    </Td>
-                    <Td>
-                      <span className="font-semibold text-ink">{log.actorEmail ?? "System"}</span>
-                      {log.actorRole && (
-                        <span className="ml-1.5 text-[11px] text-muted">({log.actorRole})</span>
-                      )}
-                    </Td>
-                    <Td>
+                  <li key={log.id} className="card flex flex-col gap-2.5 p-4">
+                    <div className="flex items-start justify-between gap-2">
                       <Status tone="wait">{log.action}</Status>
-                    </Td>
-                    <Td className="whitespace-nowrap">
-                      {log.entityType}
-                      {log.entityId ? ` · ${log.entityId.slice(0, 10)}` : ""}
-                    </Td>
-                    <Td className="max-w-[220px] truncate">{log.reason ?? "—"}</Td>
-                    <Td>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedLog(log)}
-                        className="text-[12px] font-semibold text-brand hover:underline"
-                      >
-                        Đối chiếu JSON
-                      </button>
-                    </Td>
-                  </tr>
+                      <span className="text-[11px] tabular-nums text-muted">
+                        {new Date(log.createdAt).toLocaleString("vi-VN")}
+                      </span>
+                    </div>
+                    <div className="min-w-0 text-xs">
+                      <p className="font-semibold text-ink break-all">
+                        {log.actorEmail ?? "System"}
+                        {log.actorRole ? ` (${log.actorRole})` : ""}
+                      </p>
+                      <p className="mt-0.5 text-muted">
+                        {log.entityType}
+                        {log.entityId ? ` · ${log.entityId.slice(0, 10)}` : ""}
+                      </p>
+                      {log.reason && <p className="mt-1 text-body break-words">{log.reason}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLog(log)}
+                      className="btn-outline min-h-9 w-full justify-center text-xs font-semibold"
+                    >
+                      Đối chiếu JSON
+                    </button>
+                  </li>
                 ))}
-              </Table>
+              </ul>
 
-              <aside className="card flex flex-col gap-3 p-5">
-                {!selectedLog ? (
-                  <p className="text-sm text-muted">
-                    Chọn &ldquo;Đối chiếu JSON&rdquo; ở một dòng nhật ký để xem trạng thái trước/sau (`oldValues` / `newValues`) và địa chỉ IP thực thi. Bản ghi kiểm toán bị khoá sửa/xoá ở tầng CSDL.
+              <div className="hidden md:block">
+                <Table head={["Thời gian", "Tác nhân", "Hành động", "Đối tượng", "Lý do", ""]}>
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="transition-colors hover:bg-surface-2/40">
+                      <Td className="tabular-nums whitespace-nowrap">
+                        {new Date(log.createdAt).toLocaleString("vi-VN")}
+                      </Td>
+                      <Td>
+                        <span className="font-semibold text-ink">{log.actorEmail ?? "System"}</span>
+                        {log.actorRole && (
+                          <span className="ml-1.5 text-[11px] text-muted">({log.actorRole})</span>
+                        )}
+                      </Td>
+                      <Td>
+                        <Status tone="wait">{log.action}</Status>
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        {log.entityType}
+                        {log.entityId ? ` · ${log.entityId.slice(0, 10)}` : ""}
+                      </Td>
+                      <Td className="max-w-[240px] truncate">{log.reason ?? "—"}</Td>
+                      <Td>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLog(log)}
+                          className="text-[12px] font-semibold whitespace-nowrap text-brand hover:underline"
+                        >
+                          Đối chiếu JSON
+                        </button>
+                      </Td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
+            </>
+          )}
+
+          {selectedLog && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Chi tiết bản ghi ${selectedLog.action}`}
+              onClick={() => setSelectedLog(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="card flex max-h-[90dvh] w-full max-w-xl flex-col gap-3.5 overflow-y-auto bg-white p-5 shadow-2xl sm:p-6"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-line-soft pb-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold tracking-[0.1em] text-brand uppercase">
+                      CHI TIẾT BẢN GHI BẤT BIẾN
+                    </p>
+                    <p className="mt-1 text-base font-bold text-ink break-all">{selectedLog.action}</p>
+                    <p className="text-[12px] text-muted">
+                      {new Date(selectedLog.createdAt).toLocaleString("vi-VN")} · IP:{" "}
+                      {selectedLog.ipAddress ?? "N/A"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLog(null)}
+                    aria-label="Đóng chi tiết JSON"
+                    className="grid size-9 shrink-0 place-items-center rounded-lg border border-line text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+
+                {selectedLog.reason && (
+                  <p className="rounded-lg bg-surface-2 px-3 py-2 text-[12px] text-body break-words">
+                    <b className="text-ink">Lý do:</b> {selectedLog.reason}
                   </p>
-                ) : (
-                  <>
-                    <div>
-                      <p className="text-[11px] font-bold tracking-[0.1em] text-brand uppercase">
-                        CHI TIẾT BẢN GHI BẤT BIẾN
-                      </p>
-                      <p className="mt-1 text-base font-bold text-ink">{selectedLog.action}</p>
-                      <p className="text-[12px] text-muted">
-                        {new Date(selectedLog.createdAt).toLocaleString("vi-VN")} · IP:{" "}
-                        {selectedLog.ipAddress ?? "N/A"}
-                      </p>
-                    </div>
-                    {selectedLog.reason && (
-                      <p className="rounded-md bg-surface-2 px-3 py-2 text-[12px] text-body">
-                        <b className="text-ink">Lý do:</b> {selectedLog.reason}
-                      </p>
-                    )}
-                    <div>
-                      <p className="text-[11px] font-bold text-muted uppercase">
-                        Giá trị trước (old_values)
-                      </p>
-                      <pre className="mt-1 max-h-36 overflow-auto rounded-md border border-line-soft bg-surface p-2.5 text-[11px] text-body">
-                        {selectedLog.oldValues || "null"}
-                      </pre>
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-bold text-muted uppercase">
-                        Giá trị mới (new_values)
-                      </p>
-                      <pre className="mt-1 max-h-36 overflow-auto rounded-md border border-line-soft bg-surface p-2.5 text-[11px] text-body">
-                        {selectedLog.newValues || "null"}
-                      </pre>
-                    </div>
-                  </>
                 )}
-              </aside>
+                <div>
+                  <p className="text-[11px] font-bold text-muted uppercase">
+                    Giá trị trước (old_values)
+                  </p>
+                  <pre className="mt-1 max-h-44 overflow-auto rounded-lg border border-line-soft bg-surface p-3 text-[11px] text-body">
+                    {selectedLog.oldValues || "null"}
+                  </pre>
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold text-muted uppercase">
+                    Giá trị mới (new_values)
+                  </p>
+                  <pre className="mt-1 max-h-44 overflow-auto rounded-lg border border-line-soft bg-surface p-3 text-[11px] text-body">
+                    {selectedLog.newValues || "null"}
+                  </pre>
+                </div>
+              </div>
             </div>
           )}
 
           <PaginationBar
             page={page}
-            pageSize={15}
+            pageSize={FIXED_PAGE_SIZE}
             totalCount={auditTotal}
             onPageChange={setPage}
             itemLabel="bản ghi"

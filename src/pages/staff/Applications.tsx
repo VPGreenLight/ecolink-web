@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import LocationPinPickerMap from "@/components/LocationPinPickerMap"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
-import { PageHead, Status, Table, Td } from "@/components/Portal"
+import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
+import { PageHead, RequiredMark, Status, Table, TableSkeleton, Td } from "@/components/Portal"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { ApiError } from "@/lib/api"
+import { initApiLoading, initApiState, isSsrSmokeTest } from "@/lib/hydration"
 import {
   decideStaffApplication,
   fetchStaffApplications,
@@ -20,9 +22,9 @@ import { hasLiveBackendAuth } from "@/lib/session"
  *  Khi phê duyệt, hồ sơ được kích hoạt và hiển thị ngay trên bản đồ tìm kiếm `/map`. */
 export default function Applications() {
   const [list, setList] = useState<StaffApplicationView[]>(() =>
-    hasLiveBackendAuth() ? [] : getInitialStaffApplications(),
+    initApiState([], getInitialStaffApplications()),
   )
-  const [loading, setLoading] = useState<boolean>(() => hasLiveBackendAuth())
+  const [loading, setLoading] = useState<boolean>(() => initApiLoading(true))
   const [refreshing, setRefreshing] = useState(false)
   const [inspectingMapId, setInspectingMapId] = useState<string | null>(null)
   const [rejectingId, setRejectingId] = useState<string | null>(null)
@@ -30,15 +32,17 @@ export default function Applications() {
   const [rejectErr, setRejectErr] = useState("")
   const [processingId, setProcessingId] = useState<string | null>(null)
   const [flash, setFlash] = useState("")
+  const [actionErr, setActionErr] = useState("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebouncedValue(search, 250)
   const [pendingPage, setPendingPage] = useState(1)
-  const [pendingPageSize, setPendingPageSize] = useState(5)
+  const pendingPageSize = FIXED_PAGE_SIZE
   const [donePage, setDonePage] = useState(1)
-  const [donePageSize, setDonePageSize] = useState(10)
+  const donePageSize = FIXED_PAGE_SIZE
 
   const reloadApplications = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true)
+    setActionErr("")
     try {
       const res = await fetchStaffApplications()
       setList(res.items)
@@ -48,6 +52,14 @@ export default function Applications() {
         }
         return res.items.find((x) => x.status === "pending")?.id ?? null
       })
+    } catch (err) {
+      setActionErr(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Không thể tải danh sách hồ sơ đối tác thu mua.",
+      )
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -55,6 +67,7 @@ export default function Applications() {
   }, [])
 
   useEffect(() => {
+    if (isSsrSmokeTest()) return
     let active = true
     void fetchStaffApplications()
       .then((res) => {
@@ -63,6 +76,18 @@ export default function Applications() {
         const firstPending = res.items.find((x) => x.status === "pending")
         if (firstPending) {
           setInspectingMapId(firstPending.id)
+        }
+      })
+      .catch((err) => {
+        if (!active) return
+        if (hasLiveBackendAuth()) {
+          setActionErr(
+            err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : "Không thể tải danh sách hồ sơ đối tác thu mua.",
+          )
         }
       })
       .finally(() => {
@@ -75,6 +100,8 @@ export default function Applications() {
 
   const handleApprove = async (app: StaffApplicationView) => {
     setProcessingId(app.id)
+    setActionErr("")
+    setFlash("")
     try {
       const res = await decideStaffApplication(app, true)
       setList((ls) => ls.map((a) => (a.id === app.id ? res.updated : a)))
@@ -83,7 +110,7 @@ export default function Applications() {
         `${app.name} (${app.id}): đã phê duyệt. Ghim kho bãi đã được kích hoạt trên trang Bản đồ /map.`,
       )
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Không thể phê duyệt hồ sơ lúc này.")
+      setActionErr(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể phê duyệt hồ sơ lúc này.")
     } finally {
       setProcessingId(null)
     }
@@ -95,7 +122,13 @@ export default function Applications() {
       setRejectErr("Lý do từ chối cần tối thiểu 10 ký tự để cơ sở biết hướng bổ sung (BR-MTH-02).")
       return
     }
+    if (trimmed.length > 500) {
+      setRejectErr("Lý do từ chối không được vượt quá 500 ký tự.")
+      return
+    }
     setRejectErr("")
+    setActionErr("")
+    setFlash("")
     setProcessingId(app.id)
     try {
       const res = await decideStaffApplication(app, false, trimmed)
@@ -104,7 +137,7 @@ export default function Applications() {
       setRejectReason("")
       setFlash(`${app.name} (${app.id}): đã từ chối với lý do "${trimmed}".`)
     } catch (err) {
-      setRejectErr(err instanceof Error ? err.message : "Không thể từ chối hồ sơ lúc này.")
+      setRejectErr(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể từ chối hồ sơ lúc này.")
     } finally {
       setProcessingId(null)
     }
@@ -150,6 +183,14 @@ export default function Applications() {
         }
       />
 
+      {actionErr && (
+        <p
+          role="alert"
+          className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-[13px] font-medium text-warn"
+        >
+          {actionErr}
+        </p>
+      )}
       {flash && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand/6 px-4 py-3">
           <p role="status" className="text-[13px] font-semibold text-brand-deep">
@@ -177,9 +218,7 @@ export default function Applications() {
       <section>
         <h2 className="text-base font-bold text-ink">Chờ thẩm định ({pending.length})</h2>
         {loading ? (
-          <p className="card mt-3 px-5 py-8 text-center text-sm text-muted">
-            Đang tải danh sách hồ sơ từ máy chủ...
-          </p>
+          <TableSkeleton rows={4} />
         ) : pending.length === 0 ? (
           <p className="card mt-3 px-5 py-8 text-center text-sm text-muted">
             Không có hồ sơ nào đang chờ khớp bộ lọc.
@@ -196,7 +235,20 @@ export default function Applications() {
                 <li key={a.id} className="card flex flex-col gap-4 p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="font-bold text-ink">{a.name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-bold text-ink">{a.name}</p>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            a.recyclerType === "Individual"
+                              ? "border border-sky-200 bg-sky-50 text-sky-800"
+                              : "border border-line bg-surface-2 text-body"
+                          }`}
+                        >
+                          {a.recyclerType === "Individual"
+                            ? "Thu mua nhỏ lẻ (Lưu động)"
+                            : "Cơ sở cố định"}
+                        </span>
+                      </div>
                       <p className="mt-0.5 text-[13px] text-muted">
                         {a.id} · {a.date} · {a.address}
                       </p>
@@ -216,42 +268,91 @@ export default function Applications() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-[13px] font-semibold text-ink">
-                        Giấy tờ & chứng từ đã đính kèm
+                        {a.recyclerType === "Individual"
+                          ? "Chứng từ định danh (CCCD bảo mật nội bộ)"
+                          : "Giấy tờ & ảnh kho bãi đã đính kèm"}
                       </p>
                       <ul className="mt-2 flex flex-wrap gap-2">
-                        {!a.legalPermitUrl &&
-                          !a.businessPhotoUrl &&
-                          a.docs.map((d) => (
-                            <li
-                              key={d}
-                              className="rounded-full border border-line bg-surface-2 px-3 py-1 text-xs text-body"
-                            >
-                              {d}
-                            </li>
-                          ))}
-                        {a.legalPermitUrl && (
-                          <li>
-                            <a
-                              href={a.legalPermitUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-block rounded-full border border-brand/30 bg-brand/8 px-3 py-1 text-xs font-semibold text-brand-deep hover:underline"
-                            >
-                              Mở giấy phép pháp lý ↗
-                            </a>
-                          </li>
-                        )}
-                        {a.businessPhotoUrl && (
-                          <li>
-                            <a
-                              href={a.businessPhotoUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-block rounded-full border border-brand/30 bg-brand/8 px-3 py-1 text-xs font-semibold text-brand-deep hover:underline"
-                            >
-                              Xem ảnh kho bãi ↗
-                            </a>
-                          </li>
+                        {a.recyclerType === "Individual" ? (
+                          <>
+                            {a.identityCardFrontUrl && (
+                              <li>
+                                <a
+                                  href={a.identityCardFrontUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-block rounded-full border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900 hover:underline"
+                                >
+                                  Xem CCCD mặt trước ↗
+                                </a>
+                              </li>
+                            )}
+                            {a.identityCardBackUrl && (
+                              <li>
+                                <a
+                                  href={a.identityCardBackUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-block rounded-full border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900 hover:underline"
+                                >
+                                  Xem CCCD mặt sau ↗
+                                </a>
+                              </li>
+                            )}
+                            {!a.identityCardFrontUrl &&
+                              !a.identityCardBackUrl &&
+                              a.docs.map((d) => (
+                                <li
+                                  key={d}
+                                  className="rounded-full border border-line bg-surface-2 px-3 py-1 text-xs text-body"
+                                >
+                                  {d}
+                                </li>
+                              ))}
+                          </>
+                        ) : (
+                          <>
+                            {!a.legalPermitUrl &&
+                              !a.businessPhotoUrl &&
+                              (!a.businessPhotoUrls || a.businessPhotoUrls.length === 0) &&
+                              a.docs.map((d) => (
+                                <li
+                                  key={d}
+                                  className="rounded-full border border-line bg-surface-2 px-3 py-1 text-xs text-body"
+                                >
+                                  {d}
+                                </li>
+                              ))}
+                            {a.legalPermitUrl && (
+                              <li>
+                                <a
+                                  href={a.legalPermitUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-block rounded-full border border-brand/30 bg-brand/8 px-3 py-1 text-xs font-semibold text-brand-deep hover:underline"
+                                >
+                                  Mở giấy phép pháp lý ↗
+                                </a>
+                              </li>
+                            )}
+                            {(a.businessPhotoUrls && a.businessPhotoUrls.length > 0
+                              ? a.businessPhotoUrls
+                              : a.businessPhotoUrl
+                                ? [a.businessPhotoUrl]
+                                : []
+                            ).map((photoUrl, idx) => (
+                              <li key={`${photoUrl}-${idx}`}>
+                                <a
+                                  href={photoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-block rounded-full border border-brand/30 bg-brand/8 px-3 py-1 text-xs font-semibold text-brand-deep hover:underline"
+                                >
+                                  Ảnh kho bãi {idx + 1} ↗
+                                </a>
+                              </li>
+                            ))}
+                          </>
                         )}
                       </ul>
                     </div>
@@ -278,9 +379,19 @@ export default function Applications() {
                   )}
 
                   {isRejecting && (
-                    <div className="flex flex-col gap-2.5 rounded-xl border border-warn/35 bg-surface-2 p-4">
+                    <form
+                      noValidate
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleConfirmReject(a)
+                      }}
+                      className="flex flex-col gap-2.5 rounded-xl border border-warn/35 bg-surface-2 p-4"
+                    >
                       <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-ink">
-                        Lý do từ chối hồ sơ {a.id} (cơ sở sẽ nhận được thông báo này)
+                        <span>
+                          Lý do từ chối hồ sơ {a.id} (cơ sở sẽ nhận được thông báo này)
+                          <RequiredMark />
+                        </span>
                         <input
                           className="input bg-white"
                           value={rejectReason}
@@ -291,12 +402,18 @@ export default function Applications() {
                           placeholder="Ví dụ: Ảnh giấy phép bị mờ góc phải hoặc vị trí ghim lệch địa chỉ đăng ký..."
                         />
                       </label>
-                      {rejectErr && <p className="text-xs text-warn">{rejectErr}</p>}
+                      {rejectErr && (
+                        <p
+                          role="alert"
+                          className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs font-medium text-warn"
+                        >
+                          {rejectErr}
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-2">
                         <button
-                          type="button"
+                          type="submit"
                           disabled={busy}
-                          onClick={() => void handleConfirmReject(a)}
                           className="btn-primary h-9 px-4 text-xs"
                         >
                           {busy ? "Đang xử lý..." : "Xác nhận từ chối"}
@@ -313,7 +430,7 @@ export default function Applications() {
                           Huỷ
                         </button>
                       </div>
-                    </div>
+                    </form>
                   )}
 
                   <div className="flex flex-wrap gap-3 border-t border-line-soft pt-4">
@@ -347,8 +464,6 @@ export default function Applications() {
             pageSize={pendingPageSize}
             totalCount={pending.length}
             onPageChange={setPendingPage}
-            onPageSizeChange={setPendingPageSize}
-            pageSizeOptions={[5, 10, 20]}
             itemLabel="hồ sơ chờ"
           />
           </>
@@ -358,6 +473,41 @@ export default function Applications() {
       <section>
         <h2 className="text-base font-bold text-ink">Đã xử lý ({done.length})</h2>
         <div className="mt-3">
+          {pagedDone.length === 0 ? (
+            <p className="card px-4 py-6 text-center text-xs text-muted md:hidden">
+              Chưa có hồ sơ đã xử lý nào khớp bộ lọc.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3 md:hidden">
+              {pagedDone.map((a) => (
+                <li key={a.id} className="card flex flex-col gap-2.5 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold leading-snug text-ink break-words">{a.name}</p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        {a.id} · {a.recyclerType === "Individual" ? "Thu mua nhỏ lẻ (Lưu động)" : "Cơ sở cố định"}
+                      </p>
+                    </div>
+                    <Status tone={a.status === "approved" ? "ok" : "off"}>
+                      {a.status === "approved" ? "Đã duyệt" : "Từ chối"}
+                    </Status>
+                  </div>
+                  <p className="text-xs leading-relaxed text-body break-words">{a.address}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-muted">
+                    <span>GPS: {a.latitude.toFixed(4)}, {a.longitude.toFixed(4)}</span>
+                    <span>{a.date}</span>
+                  </div>
+                  {a.note && (
+                    <p className="rounded-lg bg-surface-2 px-3 py-2 text-xs text-body">
+                      <span className="font-semibold text-ink">Lý do: </span>
+                      {a.note}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="hidden md:block">
           <Table head={["Mã", "Tên cơ sở", "Địa chỉ & Toạ độ", "Ngày nộp", "Kết quả", "Lý do"]}>
             {pagedDone.length === 0 ? (
               <tr>
@@ -369,7 +519,12 @@ export default function Applications() {
               pagedDone.map((a) => (
                 <tr key={a.id}>
                   <Td className="tabular-nums whitespace-nowrap">{a.id}</Td>
-                  <Td className="font-semibold text-ink">{a.name}</Td>
+                  <Td className="font-semibold text-ink">
+                    <span>{a.name}</span>
+                    <span className="mt-0.5 block text-[11px] font-medium text-muted">
+                      {a.recyclerType === "Individual" ? "Thu mua nhỏ lẻ (Lưu động)" : "Cơ sở cố định"}
+                    </span>
+                  </Td>
                   <Td>
                     <span className="block">{a.address}</span>
                     <span className="text-[11px] tabular-nums text-muted">
@@ -387,12 +542,12 @@ export default function Applications() {
               ))
             )}
           </Table>
+          </div>
           <PaginationBar
             page={donePage}
             pageSize={donePageSize}
             totalCount={done.length}
             onPageChange={setDonePage}
-            onPageSizeChange={setDonePageSize}
             itemLabel="hồ sơ đã xử lý"
           />
         </div>

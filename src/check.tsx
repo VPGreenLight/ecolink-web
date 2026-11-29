@@ -19,7 +19,6 @@ import LeaderboardPage from "@/pages/Leaderboard"
 import Home from "@/pages/Home"
 import Scanner from "@/pages/Scanner"
 import MapPage from "@/pages/MapPage"
-import Partners from "@/pages/Partners"
 import Feedback from "@/pages/Feedback"
 import Login from "@/pages/Login"
 import Register from "@/pages/Register"
@@ -36,14 +35,15 @@ import Profile from "@/pages/account/Profile"
 import Notifications from "@/pages/account/Notifications"
 import Password from "@/pages/account/Password"
 
-import UserHome from "@/pages/user/Home"
-import Handover from "@/pages/user/Handover"
 import Receipt from "@/pages/user/Receipt"
 import Payout from "@/pages/user/Payout"
 import Transactions from "@/pages/user/Transactions"
 import Gamification from "@/pages/user/Gamification"
 
 import RecyclerHome from "@/pages/recycler/Home"
+import RecyclerFacility from "@/pages/recycler/Facility"
+import RecyclerReviews from "@/pages/recycler/Reviews"
+import RecyclerPackages from "@/pages/recycler/Packages"
 import Requests from "@/pages/recycler/Requests"
 import Catalog from "@/pages/recycler/Catalog"
 import RecyclerReceipt from "@/pages/recycler/Receipt"
@@ -57,7 +57,6 @@ import Accounts from "@/pages/staff/Accounts"
 import BlogEditor from "@/pages/staff/BlogEditor"
 import EcoFacts from "@/pages/staff/EcoFacts"
 import Gifts from "@/pages/staff/Gifts"
-import StaffCheckIn from "@/pages/staff/CheckIn"
 
 import AdminHome from "@/pages/admin/Home"
 import Reports from "@/pages/admin/Reports"
@@ -75,7 +74,7 @@ import AccountPassword from "@/pages/admin/AccountPassword"
 
 /** name, component, substring that must survive tag-stripping */
 const CASES = [
-  ["Navbar", Navbar, "Điểm thu gom"],
+  ["Navbar", Navbar, "Điểm thu mua"],
   ["MobileNav", MobileNav, "Đổi thưởng"],
   ["Footer", Footer, "TRUNG TÂM HỖ TRỢ"],
   ["Blog", Blog, "Bài viết về rác thải"],
@@ -85,7 +84,6 @@ const CASES = [
   // assert the idle state: result copy is only rendered after a scan
   ["Scanner", Scanner, "Dùng trang này thế nào"],
   ["MapPage", MapPage, "Cơ sở thu mua gần bạn"],
-  ["Partners", Partners, "Duy Tân"],
   ["Feedback", Feedback, "Khiếu nại và góp ý"],
   ["Login", Login, "Đăng nhập"],
   ["Register", Register, "Tạo tài khoản"],
@@ -96,7 +94,7 @@ const CASES = [
   // ---- công khai: U-02, U-03, U-04, U-05, U-09/R-05, U-18/R-07 ----
   ["Guidance", Guidance, "Phân loại rác đúng cách"],
   ["Waste", Waste, "Loại rác và cách xử lý"],
-  ["Chat", Chat, "Tạo yêu cầu bàn giao"],
+  ["Chat", Chat, "Tạo yêu cầu"],
   ["JoinRecycler", JoinRecycler, "Đăng ký cơ sở thu mua"],
   ["ResetPassword", ResetPassword, "Đặt lại mật khẩu"],
   ["Terms", Terms, "Điều khoản dịch vụ"],
@@ -104,15 +102,13 @@ const CASES = [
 
   // ---- SU-01..SU-03 ----
   ["Profile", Profile, "Hồ sơ cá nhân"],
-  ["Notifications", Notifications, "Thông báo hệ thống"],
+  ["Notifications", Notifications, "Thông báo"],
   ["Password", Password, "Đổi mật khẩu"],
 
   // ---- phân hệ USER ----
-  ["user/Home", UserHome, "Xin chào"],
-  ["user/Handover", Handover, "Yêu cầu thu gom rác"],
   ["user/Receipt", Receipt, "Xác nhận bàn giao rác"],
-  ["user/Payout", Payout, "Tài khoản nhận tiền"],
-  ["user/Transactions", Transactions, "Lịch sử tiền vào tài khoản"],
+  ["user/Payout", Payout, "Quy chuẩn thanh toán tiền phế liệu trực tiếp"],
+  ["user/Transactions", Transactions, "Lịch sử biên nhận bàn giao"],
   ["user/Gamification", Gamification, "Cây ảo của bạn"],
 
   // ---- phân hệ RECYCLER ----
@@ -120,6 +116,9 @@ const CASES = [
   ["recycler/Requests", Requests, "Tiếp nhận yêu cầu bàn giao"],
   ["recycler/Catalog", Catalog, "Danh mục và bảng giá"],
   ["recycler/Receipt", RecyclerReceipt, "Tạo biên nhận thu gom"],
+  ["recycler/Facility", RecyclerFacility, "Hồ sơ kho bãi"],
+  ["recycler/Reviews", RecyclerReviews, "Đánh giá từ người dùng"],
+  ["recycler/Packages", RecyclerPackages, "Gói dịch vụ"],
 
   // ---- phân hệ STAFF ----
   ["staff/Home", StaffHome, "Việc đang chờ bạn xử lý"],
@@ -131,7 +130,6 @@ const CASES = [
   ["staff/BlogEditor", BlogEditor, "Soạn bài Blog"],
   ["staff/EcoFacts", EcoFacts, "Quản lý Eco Fact"],
   ["staff/Gifts", Gifts, "Quà tặng và voucher"],
-  ["staff/CheckIn", StaffCheckIn, "Điểm danh hằng ngày"],
   ["staff/account", AccountProfile, "Thông tin được cấp"],
   ["staff/account/password", AccountPassword, "Đổi mật khẩu"],
 

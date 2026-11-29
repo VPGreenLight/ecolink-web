@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { PageHead, Status, Table, Td } from "@/components/Portal"
+import { FormRequiredLegend, PageHead, RequiredMark, Status, Table, TableSkeleton, Td } from "@/components/Portal"
 import { INCOMING, STATUS_LABEL, TONE, calc, type Handover } from "@/data/handover"
 import { VND, WASTES } from "@/data/waste"
 import { ApiError } from "@/lib/api"
+import { initApiLoading, initApiState } from "@/lib/hydration"
 import {
   confirmHandoverReceipt,
   disputeHandoverReceipt,
@@ -54,7 +55,7 @@ export default function Receipt() {
   const liveAuth = hasLiveBackendAuth()
 
   const defaultHandover = INCOMING.find((x) => x.status === "collected") || INCOMING[0]
-  const [loadingOrder, setLoadingOrder] = useState<boolean>(() => liveAuth)
+  const [loadingOrder, setLoadingOrder] = useState<boolean>(() => initApiLoading(true))
   const [candidates, setCandidates] = useState<ReceiptCandidate[]>([])
   const [orderUnitPrice, setOrderUnitPrice] = useState<number | undefined>(undefined)
   const [h, setH] = useState<Handover | null>(() => {
@@ -74,7 +75,7 @@ export default function Receipt() {
         }
       }
     }
-    return liveAuth ? null : defaultHandover
+    return initApiState(null, defaultHandover)
   })
 
   const [actual, setActual] = useState<ActualLineView[]>(() =>
@@ -92,6 +93,9 @@ export default function Receipt() {
   const [disputeFiles, setDisputeFiles] = useState<File[]>([])
   const [receiptInfo, setReceiptInfo] = useState<ReceiptDto | null>(null)
   const [flashMessage, setFlashMessage] = useState<string | null>(null)
+  const [confirmErr, setConfirmErr] = useState("")
+  const [disputeErr, setDisputeErr] = useState("")
+  const [reviewErr, setReviewErr] = useState("")
 
   useEffect(() => {
     let active = true
@@ -101,6 +105,9 @@ export default function Receipt() {
       setDisputed(false)
       setReceiptInfo(null)
       setFlashMessage(null)
+      setConfirmErr("")
+      setDisputeErr("")
+      setReviewErr("")
 
       try {
         const [ordersRes, handoversRes] = await Promise.all([
@@ -288,9 +295,10 @@ export default function Receipt() {
 
   const confirm = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!h) return
-    setProcessing(true)
+    if (!h || processing) return
+    setConfirmErr("")
     setFlashMessage(null)
+    setProcessing(true)
     try {
       const res = await confirmHandoverReceipt(h.id)
       if (res.receipt) {
@@ -300,11 +308,11 @@ export default function Receipt() {
       setH((prev) => (prev ? { ...prev, status: "done" } : prev))
       setFlashMessage(
         res.syncedWithBackend
-          ? `Đã xác nhận biên nhận #${res.receipt?.receiptCode || h.displayCode} thành công (đã cộng Điểm Xanh và hoàn tất giao dịch trên hệ thống).`
+          ? `Đã xác nhận biên nhận #${res.receipt?.receiptCode || h.displayCode} thành công và hoàn tất giao dịch trên hệ thống.`
           : "Đã xác nhận khối lượng bàn giao (chế độ dự phòng ngoại tuyến).",
       )
     } catch (err) {
-      setFlashMessage(
+      setConfirmErr(
         err instanceof ApiError
           ? err.message
           : err instanceof Error
@@ -316,24 +324,62 @@ export default function Receipt() {
     }
   }
 
+  const handleDisputeFileChange = (pickedList: FileList | null) => {
+    const picked = Array.from(pickedList ?? [])
+    setDisputeErr("")
+    if (picked.length > 5) {
+      setDisputeErr("Chỉ được đính kèm tối đa 5 ảnh bằng chứng.")
+      return
+    }
+    for (const file of picked) {
+      const validType =
+        /^image\/(jpeg|jpg|png|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
+      if (!validType) {
+        setDisputeErr(`Tệp "${file.name}" không phải ảnh JPG, PNG hoặc WEBP hợp lệ.`)
+        return
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setDisputeErr(`Ảnh "${file.name}" vượt quá dung lượng tối đa 10 MB.`)
+        return
+      }
+    }
+    setDisputeFiles(picked)
+  }
+
   const handleDisputeSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!h) return
+    if (!h || processing) return
+    setDisputeErr("")
+    setFlashMessage(null)
     const clean = disputeReason.trim()
     if (clean.length < 10) {
-      setFlashMessage("Vui lòng nhập lý do khiếu nại tối thiểu 10 ký tự.")
+      setDisputeErr("Vui lòng nhập lý do khiếu nại tối thiểu 10 ký tự.")
+      return
+    }
+    if (clean.length > 500) {
+      setDisputeErr("Lý do khiếu nại biên nhận không được vượt quá 500 ký tự.")
+      return
+    }
+    if (disputeFiles.length > 5) {
+      setDisputeErr("Chỉ được đính kèm tối đa 5 ảnh bằng chứng.")
       return
     }
 
     setProcessing(true)
     try {
       const uploadedUrls: string[] = []
-      for (const file of disputeFiles.slice(0, 5)) {
+      for (const file of disputeFiles) {
         try {
           const up = await uploadComplaintEvidence(file)
-          if (up.data?.fileUrl) uploadedUrls.push(up.data.fileUrl)
-        } catch {
-          // bỏ qua ảnh lỗi nếu chạy offline
+          if (up.data?.fileUrl) {
+            uploadedUrls.push(up.data.fileUrl)
+          } else if (hasLiveBackendAuth()) {
+            throw new Error(`Không tải lên được ảnh bằng chứng "${file.name}".`)
+          }
+        } catch (upErr) {
+          if (hasLiveBackendAuth() || (upErr instanceof ApiError && !upErr.isNetworkError)) {
+            throw upErr
+          }
         }
       }
       const res = await disputeHandoverReceipt(h.id, clean, uploadedUrls)
@@ -345,27 +391,47 @@ export default function Receipt() {
           : "Khiếu nại đã được ghi nhận (chế độ dự phòng ngoại tuyến).",
       )
     } catch (err) {
-      setFlashMessage(err instanceof ApiError ? err.message : "Không thể gửi khiếu nại biên nhận.")
+      setDisputeErr(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Không thể gửi khiếu nại biên nhận.",
+      )
     } finally {
       setProcessing(false)
     }
   }
 
-  const handleSubmitReview = async () => {
-    if (!h || stars < 1 || stars > 5) return
+  const handleSubmitReview = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!h || reviewBusy) return
+    setReviewErr("")
+    setFlashMessage(null)
+    if (stars < 1 || stars > 5) {
+      setReviewErr("Vui lòng chọn số sao đánh giá (từ 1 đến 5 sao).")
+      return
+    }
+    const cleanComment = note.trim()
+    if (cleanComment.length > 1000) {
+      setReviewErr("Nội dung đánh giá không được vượt quá 1000 ký tự.")
+      return
+    }
     setReviewBusy(true)
     try {
       const res = await createHandoverReview(h.id, {
         ratingStars: stars,
-        comment: note.trim() || undefined,
+        comment: cleanComment || undefined,
       })
       setSubmittedReview(res.data)
       setFlashMessage(
         res.message || "Cảm ơn bạn đã đánh giá! Điểm uy tín của cơ sở thu mua đã được cập nhật.",
       )
     } catch (err) {
-      if (err instanceof ApiError && !err.isNetworkError) {
-        setFlashMessage(err.message)
+      if (hasLiveBackendAuth() || (err instanceof ApiError && !err.isNetworkError)) {
+        setReviewErr(
+          err instanceof ApiError ? err.message : "Không thể gửi đánh giá giao dịch.",
+        )
       } else {
         setSubmittedReview({
           reviewId: `local-${Date.now()}`,
@@ -375,7 +441,7 @@ export default function Receipt() {
           recyclerId: "local",
           facilityName: h.recycler,
           ratingStars: stars,
-          comment: note.trim() || null,
+          comment: cleanComment || null,
           status: "Visible",
           reportCount: 0,
           createdAt: new Date().toISOString(),
@@ -388,7 +454,9 @@ export default function Receipt() {
   }
 
   const handleDeleteReview = async () => {
-    if (!submittedReview) return
+    if (!submittedReview || reviewBusy) return
+    setReviewErr("")
+    setFlashMessage(null)
     setReviewBusy(true)
     try {
       if (!submittedReview.reviewId.startsWith("local-")) {
@@ -401,27 +469,27 @@ export default function Receipt() {
       setStars(0)
       setNote("")
     } catch (err) {
-      setFlashMessage(err instanceof ApiError ? err.message : "Không thể xóa đánh giá.")
+      setReviewErr(err instanceof ApiError ? err.message : "Không thể xóa đánh giá.")
     } finally {
       setReviewBusy(false)
     }
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="page flex flex-col gap-6 py-6 lg:py-8">
       <PageHead
         eyebrow="BIÊN NHẬN"
         title="Xác nhận bàn giao rác"
-        body="Đối chiếu khối lượng người thu gom cân tại chỗ với những gì bạn bỏ ra. Biên nhận được lưu trữ trên hệ thống để hai bên đối chiếu giao dịch trực tiếp và cộng Điểm Xanh."
+        body="Đối chiếu khối lượng người thu gom cân tại chỗ với những gì bạn bỏ ra. Biên nhận được lưu trữ trên hệ thống để hai bên đối chiếu giao dịch trực tiếp minh bạch."
       />
 
       {candidates.length > 1 && (
-        <div className="card flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-          <span className="text-xs font-semibold text-ink">
+        <div className="card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <span className="text-sm font-semibold text-ink">
             Chọn biên nhận ({candidates.length} đơn):
           </span>
           <select
-            className="input h-9 max-w-md text-xs"
+            className="input min-h-11 h-12 w-full sm:max-w-md text-base sm:text-[15px]"
             value={h?.id ?? ""}
             onChange={(e) => {
               const nextId = e.target.value
@@ -438,7 +506,10 @@ export default function Receipt() {
       )}
 
       {flashMessage && (
-        <div className="rounded-xl border border-brand/30 bg-mint/15 px-4 py-3 text-sm font-medium text-brand-deep">
+        <div
+          role="status"
+          className="rounded-xl border border-brand/30 bg-mint/15 px-4 py-3 text-sm font-medium text-brand-deep"
+        >
           {flashMessage}
         </div>
       )}
@@ -454,33 +525,31 @@ export default function Receipt() {
       )}
 
       {loadingOrder ? (
-        <p className="card px-5 py-8 text-center text-sm text-muted">
-          Đang tải thông tin biên nhận...
-        </p>
+        <TableSkeleton rows={4} />
       ) : !h ? (
         <div className="card flex flex-col items-center gap-3 px-5 py-10 text-center">
-          <p className="text-sm font-semibold text-ink">
+          <p className="text-base font-semibold text-ink">
             Chưa có biên nhận thu gom nào đang chờ xác nhận.
           </p>
-          <p className="max-w-[52ch] text-xs text-muted">
+          <p className="max-w-[52ch] text-sm leading-6 text-muted">
             Khi cơ sở thu gom đến cân thực tế và phát hành biên nhận, bạn có thể bấm vào nút
             &quot;Xác nhận biên nhận&quot; từ trang Yêu cầu thu gom hoặc khung Chat.
           </p>
-          <Link to="/user/handover" className="btn-primary h-10 px-5 text-xs font-semibold">
-            Quay lại Yêu cầu thu gom
+          <Link to="/chat?newHandover=1" className="btn-primary min-h-11 px-5 text-sm font-semibold">
+            Đặt lịch bàn giao trong Chat
           </Link>
         </div>
       ) : (
-      <form onSubmit={confirm} className="card flex flex-col gap-5 p-5 md:p-6">
+      <form noValidate onSubmit={confirm} className="card flex flex-col gap-5 p-5 md:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line-soft pb-4">
           <div>
             <p className="font-bold text-ink">{h.recycler}</p>
-            <p className="mt-0.5 text-[13px] text-muted">
+            <p className="mt-0.5 text-sm text-muted">
               {h.displayCode || h.id} · {h.date} · {h.slot} · {h.address}
             </p>
             {receiptInfo?.receiptCode && (
-              <p className="mt-1 text-xs font-semibold text-brand-deep">
-                Mã biên nhận: #{receiptInfo.receiptCode} · Điểm Xanh dự kiến: +{receiptInfo.points} điểm
+              <p className="mt-1 text-sm font-semibold text-brand-deep">
+                Mã biên nhận: #{receiptInfo.receiptCode}
               </p>
             )}
           </div>
@@ -492,23 +561,8 @@ export default function Receipt() {
             <tr key={`${a.wasteId}-${i}`}>
               <Td className="font-semibold text-ink">{a.wasteName || nameOf(a.wasteId)}</Td>
               <Td className="tabular-nums text-muted">{a.estimatedKg ?? h.lines[i]?.kg ?? 0} kg</Td>
-              <Td>
-                <input
-                  className="input h-9 w-28 tabular-nums"
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  aria-label={`Khối lượng thực tế ${a.wasteName || nameOf(a.wasteId)}`}
-                  value={a.kg}
-                  disabled={confirmed || disputed || processing}
-                  onChange={(e) =>
-                    setActual((rs) =>
-                      rs.map((r, n) =>
-                        n === i ? { ...r, kg: Number(e.target.value) } : r,
-                      ),
-                    )
-                  }
-                />
+              <Td className="tabular-nums font-semibold text-ink">
+                {a.kg.toLocaleString("vi-VN")} kg
               </Td>
               <Td className="tabular-nums font-semibold text-ink">
                 {VND(a.kg * rowPriceOf(a, i))}
@@ -531,7 +585,7 @@ export default function Receipt() {
 
         {receiptInfo?.scaleProofPhotoUrls && receiptInfo.scaleProofPhotoUrls.length > 0 && (
           <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-semibold text-ink">
+            <span className="text-sm font-semibold text-ink">
               Ảnh bàn giao &amp; bằng chứng cân từ cơ sở thu gom ({receiptInfo.scaleProofPhotoUrls.length} ảnh)
             </span>
             <div className="flex flex-wrap gap-3">
@@ -556,10 +610,20 @@ export default function Receipt() {
         )}
 
         {differs && !confirmed && !disputed && (
-          <p className="rounded-lg border border-line bg-surface-2 px-4 py-3 text-[13px] leading-5 text-body">
-            Khối lượng bạn xác nhận khác với ước tính ban đầu — không sao, đó là bình
-            thường vì người thu gom cân thực tế. Số tiền được tính trên khối lượng
-            bạn nhập ở trên.
+          <p className="rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm leading-6 text-body">
+            Khối lượng trên biên nhận khác với ước tính ban đầu do cơ sở thu gom đã cân
+            thực tế kèm ảnh bằng chứng. Thành tiền được chốt theo đúng số cân trên biên
+            nhận này; nếu có sai lệch, vui lòng bấm{" "}
+            <strong className="text-ink">&ldquo;Sai rồi, tôi muốn khiếu nại&rdquo;</strong>.
+          </p>
+        )}
+
+        {confirmErr && (
+          <p
+            role="alert"
+            className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm leading-6 font-medium text-warn"
+          >
+            {confirmErr}
           </p>
         )}
 
@@ -567,7 +631,7 @@ export default function Receipt() {
           <button
             type="submit"
             disabled={confirmed || disputed || processing}
-            className="btn-primary h-11 px-6"
+            className="btn-primary min-h-11 h-12 px-6 text-sm sm:text-[15px]"
           >
             {processing
               ? "Đang xử lý..."
@@ -579,8 +643,11 @@ export default function Receipt() {
             <button
               type="button"
               disabled={processing}
-              onClick={() => setShowDisputeForm((v) => !v)}
-              className="btn-ghost h-11 px-5"
+              onClick={() => {
+                setShowDisputeForm((v) => !v)
+                setDisputeErr("")
+              }}
+              className="btn-ghost min-h-11 h-12 px-5 text-sm"
             >
               Sai rồi, tôi muốn khiếu nại
             </button>
@@ -591,8 +658,8 @@ export default function Receipt() {
             </span>
           )}
           {!confirmed && !disputed && (
-            <p className="self-center text-[13px] text-muted">
-              Xác nhận để lưu biên nhận đối chiếu và ghi nhận Điểm Xanh cho giao dịch này.
+            <p className="self-center text-sm leading-6 text-muted">
+              Xác nhận để khóa biên nhận đối chiếu và hoàn tất giao dịch này.
             </p>
           )}
         </div>
@@ -600,40 +667,66 @@ export default function Receipt() {
       )}
 
       {h && showDisputeForm && !confirmed && !disputed && (
-        <form onSubmit={(e) => void handleDisputeSubmit(e)} className="card flex flex-col gap-4 border-warn/40 p-5 md:p-6">
+        <form
+          noValidate
+          onSubmit={(e) => void handleDisputeSubmit(e)}
+          className="card flex flex-col gap-4 border-warn/40 p-5 md:p-6"
+        >
           <h2 className="text-base font-bold text-ink">
             Gửi khiếu nại sai lệch biên nhận (U-11)
           </h2>
+          <FormRequiredLegend />
           <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
-            Lý do sai lệch khối lượng / thanh toán
+            <span>
+              Lý do sai lệch khối lượng / thanh toán (10–500 ký tự)
+              <RequiredMark />
+            </span>
             <textarea
-              className="input h-auto resize-y py-2.5 leading-6"
+              className="input h-auto min-h-[104px] resize-y py-2.5 text-base sm:text-[15px] leading-6"
               rows={3}
               value={disputeReason}
-              onChange={(e) => setDisputeReason(e.target.value)}
+              onChange={(e) => {
+                setDisputeReason(e.target.value)
+                setDisputeErr("")
+              }}
               placeholder="Ví dụ: Đồng hồ cân tại điểm thu mua hiển thị 12.5 kg nhưng biên nhận chỉ ghi 9.0 kg."
             />
           </label>
           <div className="flex flex-col gap-1.5 text-sm">
             <span className="font-semibold text-ink">
-              Ảnh bằng chứng mặt cân / biên lai (tùy chọn, tối đa 5 ảnh)
+              Ảnh bằng chứng mặt cân / biên lai (tùy chọn, tối đa 5 ảnh JPG/PNG/WEBP ≤ 10 MB)
             </span>
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               multiple
-              onChange={(e) => setDisputeFiles(Array.from(e.target.files ?? []).slice(0, 5))}
-              className="text-xs text-muted"
+              onChange={(e) => handleDisputeFileChange(e.target.files)}
+              className="block w-full text-sm text-body file:mr-3 file:min-h-11 file:rounded-lg file:border file:border-line file:bg-surface-2 file:px-3.5 file:py-2 file:text-sm file:font-semibold file:text-ink"
             />
             {disputeFiles.length > 0 && (
-              <p className="text-xs text-brand-deep">Đã chọn {disputeFiles.length} ảnh bằng chứng.</p>
+              <p className="text-sm text-brand-deep">Đã chọn {disputeFiles.length} ảnh bằng chứng.</p>
             )}
           </div>
+          {disputeErr && (
+            <p
+              role="alert"
+              className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm leading-6 font-medium text-warn"
+            >
+              {disputeErr}
+            </p>
+          )}
           <div className="flex flex-wrap gap-3">
-            <button type="submit" disabled={processing} className="btn-primary h-10 px-5 text-sm">
+            <button type="submit" disabled={processing} className="btn-primary min-h-11 px-5 text-sm sm:text-[15px]">
               {processing ? "Đang gửi..." : "Gửi phiếu khiếu nại"}
             </button>
-            <button type="button" onClick={() => setShowDisputeForm(false)} className="btn-ghost h-10 px-4 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDisputeForm(false)
+                setDisputeErr("")
+              }}
+              className="btn-ghost min-h-11 px-4 text-sm"
+            >
               Hủy
             </button>
           </div>
@@ -645,9 +738,10 @@ export default function Receipt() {
           <h2 className="text-base font-bold text-ink">
             Đánh giá {h.recycler}
           </h2>
-          <p className="text-sm text-muted">
-            Điểm của bạn quyết định cơ sở này có được đề xuất cho khu vực của bạn
-            không (mỗi đơn chỉ gửi 1 lần trong 14 ngày; không chỉnh sửa sau khi đăng).
+          <p className="text-sm leading-6 text-muted">
+            Điểm của bạn quyết định cơ sở này có được đề xuất cho khu vực của bạn không (mỗi đơn
+            giữ tối đa 1 đánh giá đang hiển thị trong 14 ngày; bạn có thể xóa đánh giá cũ để gửi lại
+            đánh giá mới).
           </p>
 
           {submittedReview ? (
@@ -662,11 +756,19 @@ export default function Receipt() {
                 </span>
               </div>
               {submittedReview.comment && (
-                <p className="mt-2 text-sm text-body">{submittedReview.comment}</p>
+                <p className="mt-2 text-sm leading-6 text-body">{submittedReview.comment}</p>
               )}
               {typeof submittedReview.updatedRecyclerAverageRating === "number" && (
-                <p className="mt-2 text-xs text-muted">
+                <p className="mt-2 text-sm text-muted">
                   Điểm uy tín mới của cơ sở: {submittedReview.updatedRecyclerAverageRating.toFixed(2)}★ ({submittedReview.updatedRecyclerTotalReviews ?? 1} đánh giá)
+                </p>
+              )}
+              {reviewErr && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm leading-6 font-medium text-warn"
+                >
+                  {reviewErr}
                 </p>
               )}
               <div className="mt-3">
@@ -674,19 +776,24 @@ export default function Receipt() {
                   type="button"
                   disabled={reviewBusy}
                   onClick={() => void handleDeleteReview()}
-                  className="btn-ghost h-9 px-3.5 text-xs text-warn"
+                  className="btn-ghost min-h-11 px-4 text-sm text-warn"
                 >
-                  {reviewBusy ? "Đang xóa..." : "Tự xóa vĩnh viễn đánh giá này"}
+                  {reviewBusy ? "Đang xóa..." : "Xóa đánh giá này (để gửi đánh giá mới)"}
                 </button>
               </div>
             </div>
           ) : (
-            <>
-              <div
-                role="radiogroup"
-                aria-label="Chấm điểm"
-                className="flex items-center gap-1.5"
-              >
+            <form noValidate onSubmit={(e) => void handleSubmitReview(e)} className="flex flex-col gap-4">
+              <div>
+                <p className="mb-1.5 text-sm font-semibold text-ink">
+                  Chọn mức độ hài lòng (1 – 5 sao)
+                  <RequiredMark />
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="Chấm điểm"
+                  className="flex items-center gap-1.5"
+                >
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button
                     key={n}
@@ -694,7 +801,10 @@ export default function Receipt() {
                     role="radio"
                     aria-checked={stars === n}
                     aria-label={`${n} sao`}
-                    onClick={() => setStars(n)}
+                    onClick={() => {
+                      setStars(n)
+                      setReviewErr("")
+                    }}
                     className={`grid size-11 place-items-center rounded-lg border text-lg transition-colors ${
                       n <= stars
                         ? "border-brand bg-brand/12 text-brand"
@@ -705,33 +815,51 @@ export default function Receipt() {
                   </button>
                 ))}
               </div>
+              </div>
 
-              <textarea
-                className="input h-auto resize-y py-3 leading-6"
-                rows={3}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Ghi lại điều gì tốt, hoặc điều gì nên sửa. Cụ thể thì cơ sở sửa được."
-              />
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-ink">Nhận xét / góp ý (không bắt buộc)</span>
+                  <span className="text-xs sm:text-sm text-muted">{note.trim().length}/1000 ký tự</span>
+                </div>
+                <textarea
+                  className="input h-auto min-h-[104px] resize-y py-3 text-base sm:text-[15px] leading-6"
+                  rows={3}
+                  value={note}
+                  onChange={(e) => {
+                    setNote(e.target.value)
+                    setReviewErr("")
+                  }}
+                  placeholder="Ghi lại điều gì tốt, hoặc điều gì nên sửa. Cụ thể thì cơ sở sửa được."
+                />
+              </div>
+
+              {reviewErr && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm leading-6 font-medium text-warn"
+                >
+                  {reviewErr}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center gap-4">
                 <button
-                  type="button"
-                  disabled={stars === 0 || reviewBusy}
-                  onClick={() => void handleSubmitReview()}
-                  className="btn-primary h-11 px-6"
+                  type="submit"
+                  disabled={reviewBusy}
+                  className="btn-primary min-h-11 h-12 px-6 text-sm sm:text-[15px]"
                 >
                   {reviewBusy ? "Đang gửi..." : "Gửi đánh giá"}
                 </button>
                 {stars > 0 && (
-                  <p className="text-[13px] text-muted">
+                  <p className="text-sm leading-6 text-muted">
                     {stars === 5
                       ? "Cảm ơn bạn, đánh giá này giúp khu vực của bạn."
                       : "Cảm ơn bạn, chúng tôi sẽ xem lại điểm thấp."}
                   </p>
                 )}
               </div>
-            </>
+            </form>
           )}
         </section>
       )}

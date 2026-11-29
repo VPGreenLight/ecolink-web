@@ -12,6 +12,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router-dom"
 import { AppRoutes } from "@/App"
+import { preloadPages } from "@/lazyPages"
 import { getSession, signIn, signOut } from "@/lib/session"
 import type { Role } from "@/lib/session"
 
@@ -30,19 +31,22 @@ globalThis.localStorage = {
 /** URL nào kiểm bằng vai trò nào — ở đây chỉ vào các route có RequireRole. */
 const BY_ROLE: Record<Role, [string, string][]> = {
   user: [
-    ["/user", "Xin chào"],
-    ["/user/handover", "Yêu cầu thu gom rác"],
     ["/user/receipt", "Xác nhận bàn giao rác"],
-    ["/user/payout", "Tài khoản nhận tiền"],
-    ["/user/transactions", "Lịch sử tiền vào tài khoản"],
+    ["/user/payout", "Quy chuẩn thanh toán tiền phế liệu trực tiếp"],
+    ["/user/transactions", "Lịch sử biên nhận bàn giao"],
     ["/user/gamification", "Cây ảo của bạn"],
-    ["/chat", "Tạo yêu cầu bàn giao"],
+    ["/account/notifications", "Thông báo"],
+    ["/chat", "Tạo yêu cầu"],
   ],
   recycler: [
-    ["/recycler", "Trạng thái hoạt động"],
+    ["/recycler", "Tổng quan cơ sở thu mua"],
     ["/recycler/requests", "Tiếp nhận yêu cầu bàn giao"],
     ["/recycler/catalog", "Danh mục và bảng giá"],
     ["/recycler/receipt", "Tạo biên nhận thu gom"],
+    ["/recycler/facility", "Hồ sơ kho bãi"],
+    ["/recycler/reviews", "Đánh giá từ người dùng"],
+    ["/recycler/packages", "Gói dịch vụ"],
+    ["/recycler/notifications", "Thông báo"],
   ],
   staff: [
     ["/staff", "Việc đang chờ bạn xử lý"],
@@ -54,9 +58,9 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/staff/blog", "Soạn bài Blog"],
     ["/staff/ecofacts", "Quản lý Eco Fact"],
     ["/staff/gifts", "Quà tặng và voucher"],
-    ["/staff/checkin", "Điểm danh hằng ngày"],
     ["/staff/account", "Việc đang chờ"],
     ["/staff/account/password", "Đổi mật khẩu"],
+    ["/staff/notifications", "Thông báo"],
   ],
   admin: [
     ["/admin", "Dashboard và thống kê"],
@@ -72,10 +76,15 @@ const BY_ROLE: Record<Role, [string, string][]> = {
     ["/admin/reconciliation", "Đối soát và dòng tiền"],
     ["/admin/account", "Việc đang chờ"],
     ["/admin/account/password", "Đổi mật khẩu"],
+    ["/admin/notifications", "Thông báo"],
   ],
 }
 
 let failed = 0
+
+// Nạp hết chunk trang trước khi render: renderToStaticMarkup không chờ được
+// Suspense, lazy chưa có module sẽ chỉ ra fallback.
+await preloadPages()
 
 for (const [role, cases] of Object.entries(BY_ROLE) as [Role, [string, string][]][]) {
   // signIn chứ không setItem trực tiếp: nó bỏ đệm của getSnapshot, đúng như
@@ -84,11 +93,19 @@ for (const [role, cases] of Object.entries(BY_ROLE) as [Role, [string, string][]
 
   for (const [path, mustInclude] of cases) {
     try {
-      const html = renderToStaticMarkup(
-        <MemoryRouter initialEntries={[path]}>
-          <AppRoutes />
-        </MemoryRouter>,
-      )
+      const render = () =>
+        renderToStaticMarkup(
+          <MemoryRouter initialEntries={[path]}>
+            <AppRoutes />
+          </MemoryRouter>,
+        )
+
+      // Trang giờ nạp bằng React.lazy: lần render đầu luôn ra fallback vì
+      // promise của lazy resolve ở microtask. Render bỏ đi một lần rồi mới
+      // render thật, sau khi đã nhả event loop.
+      render()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const html = render()
       const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
 
       // trang bị chặn sai vai trò thì ra trang 404, vẫn có chữ — nên kiểm tra

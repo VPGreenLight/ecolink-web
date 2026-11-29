@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-import { Check, Crown, Lock, QrCode, RefreshCw, ShieldCheck, Sparkles, XCircle } from "lucide-react"
+import { Check, QrCode, RefreshCw, ShieldCheck, Sparkles, XCircle } from "lucide-react"
 import { PageHead, Status, Table, Td } from "@/components/Portal"
-import SponsoredAdBanner from "@/components/SponsoredAdBanner"
 import VietQrCheckoutModal from "@/components/VietQrCheckoutModal"
-import { BANKS, validAccount } from "@/data/cashflow"
 import { fmtVnd } from "@/data/ops"
+import { initApiLoading, initApiState } from "@/lib/hydration"
 import {
   CANONICAL_FALLBACK_PACKAGES,
   cancelPendingServiceOrder,
@@ -19,7 +18,7 @@ import {
   type PayInOrderDto,
   type ServicePackageCatalogDto,
 } from "@/lib/servicePackageApi"
-import { getAccessToken } from "@/lib/session"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 
 function buildDemoQrOrder(pkg: ServicePackageCatalogDto): PayInOrderDto {
   const randomDigits = Math.floor(100000 + Math.random() * 900000)
@@ -63,7 +62,7 @@ function statusMeta(order: PayInOrderDto): { label: string; tone: "todo" | "wait
   return { label: "Chờ chuyển khoản", tone: "wait" }
 }
 
-/** U-13 Thiết lập tài khoản nhận tiền + U-16 Gói dịch vụ Citizen & Thanh toán VietQR Động.
+/** U-16 Gói dịch vụ Citizen & Thanh toán VietQR Động (nền tảng không giữ tiền hộ bán phế liệu — BR-DSP-04).
  *
  *  Kết nối trực tiếp tới:
  *   - `GET /api/v1/service-packages?targetRole=User` (STT 120)
@@ -75,23 +74,16 @@ export default function Payout() {
   const entitlements = useEntitlements()
 
   // Phần U-16: Gói dịch vụ & Thanh toán VietQR
-  const [packages, setPackages] = useState<ServicePackageCatalogDto[]>(
-    () => CANONICAL_FALLBACK_PACKAGES,
+  const [packages, setPackages] = useState<ServicePackageCatalogDto[]>(() =>
+    initApiState([], CANONICAL_FALLBACK_PACKAGES),
   )
   const [activeSubs, setActiveSubs] = useState<ActiveSubscriptionDto[]>([])
   const [orders, setOrders] = useState<PayInOrderDto[]>([])
-  const [loadingPackages, setLoadingPackages] = useState(false)
+  const [loadingPackages, setLoadingPackages] = useState(() => initApiLoading(true))
   const [buyingCode, setBuyingCode] = useState<string | null>(null)
   const [activeQrOrder, setActiveQrOrder] = useState<PayInOrderDto | null>(null)
   const [pkgFlash, setPkgFlash] = useState("")
   const [pkgErr, setPkgErr] = useState("")
-
-  // Phần U-13: Tài khoản ngân hàng nhận tiền bán phế liệu
-  const [bank, setBank] = useState<string>(BANKS[0])
-  const [no, setNo] = useState("007012345678")
-  const [holder, setHolder] = useState("Nguyễn Đức")
-  const [saved, setSaved] = useState(false)
-  const [err, setErr] = useState("")
 
   const loadSubscriptionWorkspace = useCallback(async () => {
     setLoadingPackages(true)
@@ -101,7 +93,7 @@ export default function Payout() {
         setPackages(pkgRes.data)
       }
 
-      if (getAccessToken()) {
+      if (getAccessToken() || hasLiveBackendAuth()) {
         const [subRes, ordRes] = await Promise.allSettled([
           getMyServiceSubscriptions(),
           getMyServiceOrders({ pageNumber: 1, pageSize: 10 }),
@@ -113,8 +105,14 @@ export default function Payout() {
           setOrders(ordRes.value.data.items ?? [])
         }
       }
-    } catch {
-      // Giữ danh sách gói chuẩn khi chạy ngoại tuyến
+    } catch (errLoad) {
+      if (hasLiveBackendAuth()) {
+        setPkgErr(
+          errLoad instanceof Error
+            ? errLoad.message
+            : "Không tải được thông tin gói dịch vụ từ máy chủ.",
+        )
+      }
     } finally {
       setLoadingPackages(false)
     }
@@ -131,7 +129,7 @@ export default function Payout() {
     setBuyingCode(pkg.packageCode)
 
     try {
-      if (!getAccessToken()) {
+      if (!getAccessToken() && !hasLiveBackendAuth()) {
         const demoOrder = buildDemoQrOrder(pkg)
         setOrders((prev) => [demoOrder, ...prev])
         setActiveQrOrder(demoOrder)
@@ -225,44 +223,30 @@ export default function Payout() {
     }
   }
 
-  const submitBankForm = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!validAccount(no)) {
-      setErr("Số tài khoản phải là 6 đến 20 chữ số.")
-      setSaved(false)
-      return
-    }
-    if (holder.trim().length < 3) {
-      setErr("Tên chủ tài khoản phải khớp với tên trên giấy tờ.")
-      setSaved(false)
-      return
-    }
-    setErr("")
-    setSaved(true)
-  }
-
   const primaryActiveSub = activeSubs[0]
+  const citizenPackages = packages.filter(
+    (pkg) => pkg.targetRole !== "Recycler" && pkg.packageCode.toUpperCase() !== "PRO",
+  )
+  const isUpgradedTier = entitlements.currentTier.toUpperCase() !== "BASIC"
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="page flex flex-col gap-6 py-6 lg:py-8">
       <PageHead
-        eyebrow="DÒNG TIỀN"
-        title="Tài khoản nhận tiền"
-        body="Quản lý gói thành viên VietQR không quảng cáo và cài đặt tài khoản ngân hàng nhận tiền bán phế liệu tự động."
+        eyebrow="GÓI DỊCH VỤ & VIETQR · U-16"
+        title="Gói dịch vụ & Tắt quảng cáo"
+        body="Nâng cấp gói Premium (59.000 đ/30 ngày) qua mã VietQR động để tắt hoàn toàn banner quảng cáo và nhận x1.2 điểm điểm danh hằng ngày."
         action={
           <button
             type="button"
             onClick={() => void loadSubscriptionWorkspace()}
             disabled={loadingPackages}
-            className="btn-outline inline-flex h-9 items-center gap-1.5 px-3 text-xs font-semibold"
+            className="btn-outline inline-flex min-h-11 items-center gap-2 px-4 text-sm font-semibold"
           >
-            <RefreshCw className={`size-3.5 ${loadingPackages ? "animate-spin" : ""}`} />
+            <RefreshCw className={`size-4 ${loadingPackages ? "animate-spin" : ""}`} />
             Đồng bộ quyền lợi
           </button>
         }
       />
-
-      <SponsoredAdBanner upgradeTo="#citizen-packages" compact />
 
       {/* Khu vực U-16: Bảng gói dịch vụ 3 cấp bậc & Thanh toán VietQR Động */}
       <section id="citizen-packages" className="card flex flex-col gap-5 p-5 md:p-6">
@@ -272,22 +256,22 @@ export default function Payout() {
               U-16 · GÓI DỊCH VỤ NỘI BỘ &amp; VIETQR ĐỘNG
             </p>
             <h2 className="mt-1 text-lg font-bold text-ink">
-              Nâng cấp đặc quyền EcoLink (Basic – Premium – Pro)
+              Nâng cấp đặc quyền EcoLink cho Người dân (Basic – Premium)
             </h2>
-            <p className="mt-1 text-xs leading-5 text-body">
+            <p className="mt-1 text-sm leading-6 text-body">
               Gia hạn sớm cùng hạng gói sẽ được cộng dồn trọn vẹn số ngày còn lại theo quy tắc{" "}
-              <code className="rounded bg-surface-2 px-1 py-0.5 text-[11px]">BR-PAY-04</code>.
+              <code className="rounded bg-surface-2 px-1 py-0.5 text-xs">BR-PAY-04</code>.
             </p>
           </div>
 
           <div className="rounded-xl border border-brand/25 bg-brand/6 px-3.5 py-2 text-right">
-            <p className="text-[11px] font-semibold text-muted uppercase">Gói hiện tại</p>
+            <p className="text-xs font-semibold text-muted uppercase">Gói hiện tại</p>
             <p className="text-sm font-bold text-brand-deep">
               {entitlements.currentTier}
               {entitlements.isAdFree ? " · Không quảng cáo" : " · Có quảng cáo"}
             </p>
             {primaryActiveSub && (
-              <p className="text-[11px] text-muted">
+              <p className="text-xs text-muted">
                 Còn {primaryActiveSub.remainingDays} ngày · Hết hạn{" "}
                 {new Date(primaryActiveSub.expiresAt).toLocaleDateString("vi-VN")}
               </p>
@@ -296,23 +280,25 @@ export default function Payout() {
         </div>
 
         {pkgFlash && (
-          <p role="status" className="rounded-xl border border-brand/30 bg-brand/8 px-4 py-2.5 text-xs font-semibold text-brand-deep">
+          <p role="status" className="rounded-xl border border-brand/30 bg-brand/8 px-4 py-3 text-sm leading-6 font-semibold text-brand-deep">
             {pkgFlash}
           </p>
         )}
         {pkgErr && (
-          <p role="alert" className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-xs font-semibold text-warn">
+          <p role="alert" className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-3 text-sm leading-6 font-semibold text-warn">
             {pkgErr}
           </p>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-3">
-          {packages.map((pkg) => {
-            const isBasic = pkg.isDefaultFree || pkg.packageCode === "BASIC"
-            const isPro = pkg.packageCode === "PRO" || pkg.targetRole === "Recycler"
+        <div className="grid gap-4 md:grid-cols-2">
+          {citizenPackages.map((pkg) => {
+            const isBasic = pkg.isDefaultFree || pkg.packageCode.toUpperCase() === "BASIC"
+            const isIncludedInHigherPlan =
+              Boolean(pkg.isIncludedInHigherPlan) || (isBasic && isUpgradedTier)
             const isCurrent =
-              pkg.isCurrentPlan ||
-              entitlements.currentTier.toUpperCase() === pkg.packageCode.toUpperCase()
+              !isIncludedInHigherPlan &&
+              (pkg.isCurrentPlan ||
+                entitlements.currentTier.toUpperCase() === pkg.packageCode.toUpperCase())
 
             return (
               <article
@@ -326,9 +312,7 @@ export default function Payout() {
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-brand uppercase">
-                      {isPro ? (
-                        <Crown className="size-3.5 text-amber-600" />
-                      ) : pkg.packageCode === "PREMIUM" ? (
+                      {pkg.packageCode === "PREMIUM" ? (
                         <Sparkles className="size-3.5" />
                       ) : (
                         <ShieldCheck className="size-3.5" />
@@ -336,7 +320,6 @@ export default function Payout() {
                       {pkg.packageCode}
                     </span>
                     {isCurrent && <Status tone="ok">Đang sử dụng</Status>}
-                    {!isCurrent && isPro && <Status tone="off">Cơ sở thu mua</Status>}
                   </div>
 
                   <h3 className="mt-2 text-base font-bold text-ink">{pkg.packageName}</h3>
@@ -350,52 +333,41 @@ export default function Payout() {
                     </span>
                   </p>
 
-                  <p className="mt-2 text-xs leading-5 text-body">{pkg.description}</p>
+                  <p className="mt-2 text-sm leading-6 text-body">{pkg.description}</p>
 
-                  <ul className="mt-4 flex flex-col gap-1.5 text-xs text-body">
+                  <ul className="mt-4 flex flex-col gap-2 text-sm leading-6 text-body">
                     <li className="flex items-center gap-2">
-                      <Check className="size-3.5 shrink-0 text-brand" />
+                      <Check className="size-4 shrink-0 text-brand" />
                       {pkg.features.adFree
                         ? "Tắt 100% banner quảng cáo trên cổng"
                         : "Hiển thị banner tài trợ sinh thái"}
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="size-3.5 shrink-0 text-brand" />
+                      <Check className="size-4 shrink-0 text-brand" />
                       Điểm điểm danh: x{pkg.features.dailyPointMultiplier} hằng ngày
                     </li>
-                    {pkg.features.verifiedBlueBadge && (
-                      <li className="flex items-center gap-2">
-                        <Check className="size-3.5 shrink-0 text-[#0284c7]" />
-                        Tích xanh xác minh &amp; Ghim ưu tiên bản đồ
-                      </li>
-                    )}
                   </ul>
                 </div>
 
                 <div className="mt-5 border-t border-line-soft pt-4">
-                  {isBasic ? (
+                  {isIncludedInHigherPlan ? (
+                    <p className="rounded-lg border border-brand/20 bg-brand/6 px-3 py-2.5 text-center text-sm font-semibold text-brand-deep">
+                      Đã bao gồm trong gói {entitlements.currentTier} hiện tại
+                    </p>
+                  ) : isBasic ? (
                     <button
                       type="button"
                       disabled
-                      className="btn-outline h-10 w-full cursor-default text-xs opacity-75"
+                      className="btn-outline min-h-11 h-12 w-full cursor-default text-sm opacity-75"
                     >
                       Mặc định không cần thanh toán
-                    </button>
-                  ) : isPro ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="btn-outline inline-flex h-10 w-full cursor-not-allowed items-center justify-center gap-1.5 text-xs opacity-75"
-                    >
-                      <Lock className="size-3.5" />
-                      Dành riêng cho Cơ sở thu mua (KYB)
                     </button>
                   ) : (
                     <button
                       type="button"
                       disabled={buyingCode === pkg.packageCode}
                       onClick={() => void handlePurchasePackage(pkg)}
-                      className="btn-primary inline-flex h-10 w-full items-center justify-center gap-2 text-xs font-semibold"
+                      className="btn-primary inline-flex min-h-11 h-12 w-full items-center justify-center gap-2 text-sm sm:text-[15px] font-semibold"
                     >
                       <QrCode className="size-4" />
                       {buyingCode === pkg.packageCode
@@ -440,17 +412,17 @@ export default function Payout() {
                             <button
                               type="button"
                               onClick={() => setActiveQrOrder(ord)}
-                              className="btn-outline inline-flex h-8 items-center gap-1 px-2.5 text-xs"
+                              className="btn-outline inline-flex min-h-11 items-center gap-1.5 px-3 text-sm"
                             >
-                              <QrCode className="size-3.5" />
+                              <QrCode className="size-4" />
                               Mở QR
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleCancelOrder(ord)}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-warn/30 px-2.5 text-xs font-semibold text-warn hover:bg-warn/10"
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-warn/30 px-3 text-sm font-semibold text-warn hover:bg-warn/10"
                             >
-                              <XCircle className="size-3.5" />
+                              <XCircle className="size-4" />
                               Hủy
                             </button>
                           </>
@@ -465,103 +437,78 @@ export default function Payout() {
         )}
       </section>
 
-      {/* Khu vực U-13: Tài khoản ngân hàng nhận tiền bán phế liệu */}
+      {/* Kiến trúc thanh toán phế liệu trực tiếp P2P (không giữ tiền hộ / không payout) */}
       <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <form onSubmit={submitBankForm} noValidate className="card flex flex-col gap-5 p-5 md:p-6">
+        <section className="card flex flex-col gap-4 p-5 md:p-6">
           <div className="border-b border-line-soft pb-3">
             <h2 className="text-base font-bold text-ink">
-              Tài khoản ngân hàng nhận tiền bán phế liệu
+              Quy chuẩn thanh toán tiền phế liệu trực tiếp (BR-DSP-04)
             </h2>
-            <p className="mt-1 text-xs text-muted">
-              Tiền bán rác được EcoLink chuyển thẳng về tài khoản này sau khi bàn giao hoàn tất.
+            <p className="mt-1 text-sm leading-6 text-muted">
+              Tiền bán phế liệu được hai bên giao dịch trực tiếp tại điểm thu gom — EcoLink không giữ tiền hộ và không thu phí hoa hồng.
             </p>
           </div>
-
-          <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-            Ngân hàng
-            <select className="input" value={bank} onChange={(e) => setBank(e.target.value)}>
-              {BANKS.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-            Số tài khoản
-            <input
-              className={`input tabular-nums ${err && !validAccount(no) ? "border-warn" : ""}`}
-              inputMode="numeric"
-              value={no}
-              onChange={(e) => setNo(e.target.value)}
-              placeholder="007012345678"
-            />
-            <span className="text-[12px] font-normal text-muted">
-              Nhập dấu cách hoặc dấu chấm cũng được, hệ thống tự bỏ.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-            Chủ tài khoản
-            <input
-              className={`input ${err && holder.trim().length < 3 ? "border-warn" : ""}`}
-              value={holder}
-              onChange={(e) => setHolder(e.target.value)}
-            />
-            <span className="text-[12px] font-normal text-muted">
-              Phải là chính bạn. EcoLink không chuyển tiền vào tài khoản của người khác.
-            </span>
-          </label>
-
-          {err && <p className="text-[13px] text-warn">{err}</p>}
-
-          <div className="flex flex-wrap items-center gap-4 border-t border-line-soft pt-4">
-            <button type="submit" className="btn-primary h-11 px-6">
-              Lưu tài khoản
-            </button>
-            {saved && (
-              <p role="status" className="text-[13px] font-semibold text-brand">
-                Đã lưu. Các khoản chi tiếp theo sẽ về tài khoản này.
-              </p>
-            )}
-          </div>
-        </form>
-
-        <aside className="card flex flex-col gap-4 p-5 md:p-6">
-          <h2 className="text-base font-bold text-ink">Tiền về từ đâu</h2>
           <ol className="flex flex-col gap-4">
             {[
               [
-                "Người thu gom nhận rác",
-                "Sau khi bàn giao xong, cơ sở thu mua chuyển tiền qua VietQR về EcoLink.",
+                "Thanh toán trực tiếp 100% tại chỗ",
+                "Khi bàn giao phế liệu, Cơ sở thu mua thanh toán trực tiếp cho bạn bằng tiền mặt hoặc chuyển khoản cá nhân, không khấu trừ phí nền tảng.",
               ],
               [
-                "Hệ thống nhận tiền",
-                "Webhook VietQR báo nhận đủ. EcoLink trừ phí nền tảng rồi tính số tiền về của bạn.",
+                "Biên nhận số đính kèm ảnh cân",
+                "Cơ sở thu mua tải ảnh mặt đồng hồ cân lên biên nhận điện tử (R-06). Khi bạn xác nhận biên nhận (U-09), hệ thống chốt chứng từ đối chiếu và cộng Điểm Xanh vào ví.",
               ],
               [
-                "PayOS bắn tiền về tài khoản",
-                "Thường trong vài phút. Xem từng khoản ở Lịch sử dòng tiền.",
+                "Bảo vệ hai chiều trong 7 ngày",
+                "Nếu phát sinh sai lệch khối lượng hoặc thanh toán, bạn có thể bấm khiếu nại ngay trên biên nhận hoặc gửi phiếu Trọng tài 360° kèm bằng chứng (U-11).",
               ],
-            ].map(([t, b], i) => (
-              <li key={t} className="flex gap-3">
+            ].map(([titleText, desc], i) => (
+              <li key={titleText} className="flex gap-3">
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand text-xs font-bold text-white">
                   {i + 1}
                 </span>
                 <div>
-                  <p className="text-sm font-semibold text-ink">{t}</p>
-                  <p className="mt-0.5 text-[13px] leading-5 text-muted">{b}</p>
+                  <p className="text-sm font-semibold text-ink">{titleText}</p>
+                  <p className="mt-0.5 text-sm leading-6 text-body">{desc}</p>
                 </div>
               </li>
             ))}
           </ol>
-          <Link
-            to="/user/transactions"
-            className="mt-1 text-[13px] font-semibold text-brand hover:text-brand-deep"
-          >
-            Xem lịch sử dòng tiền →
-          </Link>
+        </section>
+
+        <aside className="card flex flex-col justify-between gap-4 p-5 md:p-6">
+          <div>
+            <h2 className="text-base font-bold text-ink">Lối tắt biên nhận &amp; quyền lợi</h2>
+            <p className="mt-1 text-sm leading-6 text-muted">
+              Theo dõi các biên nhận đã chốt, đánh giá uy tín cơ sở thu mua và sử dụng Điểm Xanh tích lũy từ mỗi lượt bàn giao.
+            </p>
+            <div className="mt-4 flex flex-col gap-2.5">
+              <Link
+                to="/user/receipt"
+                className="flex min-h-11 items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 text-sm font-semibold text-ink transition-colors hover:border-brand/40 hover:bg-surface-2"
+              >
+                <span>Xác nhận biên nhận &amp; Đánh giá sao (U-09 / U-10)</span>
+                <span className="text-brand">→</span>
+              </Link>
+              <Link
+                to="/user/transactions"
+                className="flex min-h-11 items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 text-sm font-semibold text-ink transition-colors hover:border-brand/40 hover:bg-surface-2"
+              >
+                <span>Lịch sử biên nhận bàn giao</span>
+                <span className="text-brand">→</span>
+              </Link>
+              <Link
+                to="/rewards"
+                className="flex min-h-11 items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 text-sm font-semibold text-ink transition-colors hover:border-brand/40 hover:bg-surface-2"
+              >
+                <span>Ví Điểm Xanh &amp; Đổi quà tặng (U-14)</span>
+                <span className="text-brand">→</span>
+              </Link>
+            </div>
+          </div>
+          <p className="rounded-lg bg-surface-2 px-3.5 py-2.5 text-sm leading-6 text-muted">
+            Thanh toán VietQR ở mục trên chỉ áp dụng cho gói dịch vụ nội bộ (Premium) và không dùng để thu chi hộ tiền phế liệu.
+          </p>
         </aside>
       </div>
 

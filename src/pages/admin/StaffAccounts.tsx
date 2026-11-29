@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react"
-import PaginationBar, { paginateItems } from "@/components/PaginationBar"
+import PaginationBar, { extractPagedMeta, FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import SearchFilterBar from "@/components/SearchFilterBar"
-import { Field, PageHead, Status, Table, Td } from "@/components/admin/ui"
+import { Empty, Field, FormRequiredLegend, PageHead, Status, Table, TableSkeleton, Td } from "@/components/admin/ui"
 import { STAFF, type Staff } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { initApiLoading, initApiState, isSsrSmokeTest } from "@/lib/hydration"
 import {
   createAdminStaff,
+  getAdminStaffAttendance,
   getAdminStaffList,
   lockOrUnlockStaff,
   toUiPerm,
   updateAdminStaff,
+  type AdminStaffAttendanceRowDto,
   type StaffMemberDto,
 } from "@/lib/governanceApi"
-import { useSession } from "@/lib/session"
+import { hasLiveBackendAuth, useSession } from "@/lib/session"
 
 type StaffRow = Staff & {
   backendUserId?: string
@@ -48,10 +51,33 @@ const FALLBACK_STAFF: StaffRow[] = STAFF.map((s) => ({
  *  - BR-ADM-03: Khoá / Mở khoá bắt buộc nhập lý do >= 10 ký tự và thu hồi Refresh Token tức thời.
  *  - Chặn tự khoá chính tài khoản đang đăng nhập.
  */
+function getMonthDateRange(year: number, month: number): { fromDate: string; toDate: string } {
+  const mm = String(month).padStart(2, "0")
+  const lastDay = new Date(year, month, 0).getDate()
+  return {
+    fromDate: `${year}-${mm}-01`,
+    toDate: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  }
+}
+
 export default function StaffAccounts() {
   const session = useSession()
-  const [list, setList] = useState<StaffRow[]>(FALLBACK_STAFF)
+  const [activeTab, setActiveTab] = useState<"accounts" | "attendance">("accounts")
+  const [list, setList] = useState<StaffRow[]>(() => initApiState([], FALLBACK_STAFF))
+  const [loading, setLoading] = useState(() => initApiLoading(true))
   const [isLive, setIsLive] = useState(false)
+
+  // Tab chấm công nhân viên (A-03 / S-11)
+  const [attMonth, setAttMonth] = useState(() => new Date().getMonth() + 1)
+  const [attYear, setAttYear] = useState(() => new Date().getFullYear())
+  const [attStaffId, setAttStaffId] = useState("")
+  const [attSearch, setAttSearch] = useState("")
+  const debouncedAttSearch = useDebouncedValue(attSearch, 250)
+  const [attPage, setAttPage] = useState(1)
+  const [attRows, setAttRows] = useState<AdminStaffAttendanceRowDto[]>([])
+  const [attTotal, setAttTotal] = useState(0)
+  const [attLoading, setAttLoading] = useState(false)
+  const [attErr, setAttErr] = useState("")
 
   // Form tạo mới
   const [name, setName] = useState("")
@@ -60,6 +86,8 @@ export default function StaffAccounts() {
   const [position, setPosition] = useState("Chuyên viên vận hành")
   const [initialPassword, setInitialPassword] = useState("")
   const [flash, setFlash] = useState("")
+  const [formErr, setFormErr] = useState("")
+  const [actionErr, setActionErr] = useState("")
   const [submitting, setSubmitting] = useState(false)
 
   // Modal sửa thông tin nhân sự
@@ -78,7 +106,7 @@ export default function StaffAccounts() {
   const debouncedSearch = useDebouncedValue(search, 250)
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked">("all")
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
+  const pageSize = FIXED_PAGE_SIZE
 
   const staffKeyword = debouncedSearch.trim().toLowerCase()
   const filteredStaff = list.filter((s) => {
@@ -102,32 +130,88 @@ export default function StaffAccounts() {
       .catch(() => {
         // Fallback sang STAFF mô phỏng khi chưa có kết nối
       })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
     return () => {
       cancelled = true
     }
   }, [])
 
+  useEffect(() => {
+    if (isSsrSmokeTest() || activeTab !== "attendance") return
+    let cancelled = false
+    setAttLoading(true)
+    setAttErr("")
+    const { fromDate, toDate } = getMonthDateRange(attYear, attMonth)
+    const hasSearch = debouncedAttSearch.trim().length > 0
+    void getAdminStaffAttendance({
+      fromDate,
+      toDate,
+      staffId: attStaffId || undefined,
+      pageNumber: hasSearch ? 1 : attPage,
+      pageSize: hasSearch ? 100 : FIXED_PAGE_SIZE,
+    })
+      .then((res) => {
+        if (cancelled || !res.data) return
+        setAttRows(res.data.items ?? [])
+        setAttTotal(extractPagedMeta(res.data).totalCount)
+      })
+      .catch((err) => {
+        if (!cancelled && hasLiveBackendAuth()) {
+          setAttErr(
+            err instanceof Error ? err.message : "Không tải được nhật ký chấm công nhân viên.",
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAttLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeTab, attMonth, attYear, attStaffId, attPage, debouncedAttSearch])
+
   const add = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (name.trim().length < 3) {
-      setFlash("Cần họ tên nhân viên tối thiểu 3 ký tự trước khi tạo tài khoản.")
+    setFormErr("")
+    setActionErr("")
+    setFlash("")
+    const cleanName = name.trim()
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      setFormErr("Họ tên nhân viên phải từ 2 đến 100 ký tự.")
       return
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
-      setFlash("Email chưa đúng định dạng công việc.")
+      setFormErr("Email chưa đúng định dạng công việc.")
+      return
+    }
+    const cleanDept = department.trim()
+    const cleanPos = position.trim()
+    const cleanInitialPw = initialPassword.trim()
+    if (!cleanDept || cleanDept.length > 100) {
+      setFormErr("Phòng ban phải từ 1 đến 100 ký tự.")
+      return
+    }
+    if (!cleanPos || cleanPos.length > 100) {
+      setFormErr("Chức vụ phải từ 1 đến 100 ký tự.")
+      return
+    }
+    if (cleanInitialPw && (cleanInitialPw.length < 8 || cleanInitialPw.length > 100)) {
+      setFormErr("Mật khẩu khởi tạo phải từ 8 đến 100 ký tự (nếu nhập).")
       return
     }
 
     setSubmitting(true)
     setFlash("")
     try {
-      if (isLive) {
+      if (isLive || hasLiveBackendAuth()) {
         const res = await createAdminStaff({
           fullName: name.trim(),
           email: email.trim(),
-          department: department.trim() || "Vận hành & Kiểm duyệt",
-          position: position.trim() || "Chuyên viên vận hành",
-          initialPassword: initialPassword.trim() || undefined,
+          department: cleanDept,
+          position: cleanPos,
+          initialPassword: cleanInitialPw || undefined,
         })
         const created = mapStaffDto(res.data)
         setList((ls) => [created, ...ls])
@@ -143,8 +227,8 @@ export default function StaffAccounts() {
             id,
             name: name.trim(),
             email: email.trim(),
-            department: department.trim() || "Vận hành & Kiểm duyệt",
-            position: position.trim() || "Chuyên viên vận hành",
+            department: cleanDept,
+            position: cleanPos,
             perms: [],
             status: "active",
           },
@@ -155,7 +239,7 @@ export default function StaffAccounts() {
       setEmail("")
       setInitialPassword("")
     } catch (err) {
-      setFlash(err instanceof Error ? err.message : "Tạo tài khoản nhân viên thất bại.")
+      setFormErr(err instanceof Error ? err.message : "Tạo tài khoản nhân viên thất bại.")
     } finally {
       setSubmitting(false)
     }
@@ -173,20 +257,39 @@ export default function StaffAccounts() {
   const submitEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editTarget) return
-    if (editName.trim().length < 3) {
-      setModalError("Họ tên nhân viên tối thiểu 3 ký tự.")
+    if (editName.trim().length < 2 || editName.trim().length > 100) {
+      setModalError("Họ tên nhân viên phải từ 2 đến 100 ký tự.")
+      return
+    }
+    const cleanEditDept = editDept.trim()
+    const cleanEditPos = editPos.trim()
+    const cleanResetPw = editResetPw.trim()
+    if (!cleanEditDept || cleanEditDept.length > 100) {
+      setModalError("Phòng ban phải từ 1 đến 100 ký tự.")
+      return
+    }
+    if (!cleanEditPos || cleanEditPos.length > 100) {
+      setModalError("Chức vụ phải từ 1 đến 100 ký tự.")
+      return
+    }
+    if (cleanResetPw && (cleanResetPw.length < 8 || cleanResetPw.length > 100)) {
+      setModalError("Mật khẩu đặt lại phải từ 8 đến 100 ký tự (nếu nhập).")
       return
     }
 
     setSubmitting(true)
     setModalError("")
     try {
-      if (isLive && editTarget.backendUserId) {
+      if (isLive || hasLiveBackendAuth()) {
+        if (!editTarget.backendUserId) {
+          setModalError("Không tìm thấy mã tài khoản nhân viên trên máy chủ.")
+          return
+        }
         const res = await updateAdminStaff(editTarget.backendUserId, {
           fullName: editName.trim(),
-          department: editDept.trim() || "Vận hành chung",
-          position: editPos.trim() || "Chuyên viên vận hành",
-          resetPassword: editResetPw.trim() || undefined,
+          department: cleanEditDept,
+          position: cleanEditPos,
+          resetPassword: cleanResetPw || undefined,
         })
         const updated = mapStaffDto(res.data)
         setList((ls) =>
@@ -200,8 +303,8 @@ export default function StaffAccounts() {
               ? {
                   ...x,
                   name: editName.trim(),
-                  department: editDept.trim(),
-                  position: editPos.trim(),
+                  department: cleanEditDept,
+                  position: cleanEditPos,
                 }
               : x,
           ),
@@ -221,7 +324,7 @@ export default function StaffAccounts() {
       (s.backendUserId && session?.id && s.backendUserId === session.id) ||
       (session?.email && s.email.toLowerCase() === session.email.toLowerCase())
     ) {
-      setFlash("Không thể tự khoá tài khoản đang đăng nhập của chính bạn (BR-ADM-03).")
+      setActionErr("Không thể tự khoá tài khoản đang đăng nhập của chính bạn (BR-ADM-03).")
       return
     }
     setLockTarget(s)
@@ -233,8 +336,8 @@ export default function StaffAccounts() {
     e.preventDefault()
     if (!lockTarget) return
     const cleanReason = lockReason.trim()
-    if (cleanReason.length < 10) {
-      setModalError("Lý do khoá/mở khoá bắt buộc tối thiểu 10 ký tự (BR-ADM-03).")
+    if (cleanReason.length < 10 || cleanReason.length > 500) {
+      setModalError("Lý do khoá/mở khoá phải từ 10 đến 500 ký tự (BR-ADM-03).")
       return
     }
 
@@ -242,7 +345,11 @@ export default function StaffAccounts() {
     setSubmitting(true)
     setModalError("")
     try {
-      if (isLive && lockTarget.backendUserId) {
+      if (isLive || hasLiveBackendAuth()) {
+        if (!lockTarget.backendUserId) {
+          setModalError("Không tìm thấy mã tài khoản nhân viên trên máy chủ.")
+          return
+        }
         const res = await lockOrUnlockStaff(lockTarget.backendUserId, {
           isLocked: nextLocked,
           reason: cleanReason,
@@ -285,12 +392,237 @@ export default function StaffAccounts() {
       <PageHead
         eyebrow="QUẢN TRỊ · A-03"
         title="Tài khoản nhân viên"
-        body="Khởi tạo, cập nhật phòng ban/chức vụ và khoá tài khoản nhân viên vận hành. Tài khoản mới luôn bắt đầu với 0 quyền hạn (Least-Privilege) cho tới khi bạn cấp ở trang Phân quyền."
+        body="Khởi tạo, cập nhật phòng ban/chức vụ, khoá tài khoản và theo dõi nhật ký chấm công ca trực của nhân viên vận hành."
       />
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab("accounts")}
+          className={`rounded-lg px-4 py-2 text-[13px] font-semibold transition-colors ${
+            activeTab === "accounts"
+              ? "bg-brand text-white"
+              : "bg-surface-2 text-body hover:text-ink"
+          }`}
+        >
+          Danh sách nhân sự ({list.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("attendance")}
+          className={`rounded-lg px-4 py-2 text-[13px] font-semibold transition-colors ${
+            activeTab === "attendance"
+              ? "bg-brand text-white"
+              : "bg-surface-2 text-body hover:text-ink"
+          }`}
+        >
+          Nhật ký chấm công &amp; Bàn giao ca
+        </button>
+      </div>
+
+      {activeTab === "attendance" ? (
+        <section className="flex flex-col gap-4">
+          <div className="card flex flex-wrap items-end gap-3 p-4">
+            <Field label="Tháng">
+              <select
+                className="input h-10 w-28 text-xs"
+                value={attMonth}
+                onChange={(e) => {
+                  setAttMonth(Number(e.target.value))
+                  setAttPage(1)
+                }}
+              >
+                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                  <option key={m} value={m}>
+                    Tháng {m}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Năm">
+              <select
+                className="input h-10 w-28 text-xs"
+                value={attYear}
+                onChange={(e) => {
+                  setAttYear(Number(e.target.value))
+                  setAttPage(1)
+                }}
+              >
+                {[attYear - 1, attYear, attYear + 1].map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Nhân viên">
+              <select
+                className="input h-10 w-full text-xs sm:w-56"
+                value={attStaffId}
+                onChange={(e) => {
+                  setAttStaffId(e.target.value)
+                  setAttPage(1)
+                }}
+              >
+                <option value="">Tất cả nhân viên</option>
+                {list
+                  .filter((s) => Boolean(s.backendUserId))
+                  .map((s) => (
+                    <option key={s.backendUserId} value={s.backendUserId}>
+                      {s.id} · {s.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Tìm từ khóa">
+              <input
+                type="search"
+                className="input h-10 w-full text-xs sm:w-56"
+                value={attSearch}
+                onChange={(e) => {
+                  setAttSearch(e.target.value)
+                  setAttPage(1)
+                }}
+                placeholder="Tên NV, phòng ban, ghi chú..."
+              />
+            </Field>
+          </div>
+
+          {attErr && (
+            <p
+              role="alert"
+              className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-[13px] font-semibold text-warn"
+            >
+              {attErr}
+            </p>
+          )}
+
+          {attLoading ? (
+            <TableSkeleton rows={5} />
+          ) : (() => {
+            const kw = debouncedAttSearch.trim().toLowerCase()
+            const filteredAtt = attRows.filter(
+              (r) =>
+                !kw ||
+                `${r.staffCode} ${r.staffName} ${r.department ?? ""} ${r.shiftNote ?? ""}`
+                  .toLowerCase()
+                  .includes(kw),
+            )
+            const displayRows = kw ? paginateItems(filteredAtt, attPage, FIXED_PAGE_SIZE) : filteredAtt
+            const displayTotal = kw ? filteredAtt.length : attTotal
+
+            if (displayRows.length === 0) {
+              return (
+                <Empty>
+                  Chưa có bản ghi chấm công ca trực nào trong tháng {attMonth}/{attYear}.
+                </Empty>
+              )
+            }
+            return (
+              <>
+                <ul className="flex flex-col gap-3 md:hidden">
+                  {displayRows.map((r) => (
+                    <li key={r.attendanceId} className="card flex flex-col gap-2 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-ink">{r.staffName}</p>
+                          <p className="text-xs text-muted">
+                            {r.staffCode} · {r.department || "Vận hành"}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-xs font-semibold tabular-nums text-ink">
+                          {r.workDate}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-body tabular-nums">
+                        <span>
+                          {new Date(r.checkInAt).toLocaleTimeString("vi-VN", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}{" "}
+                          →{" "}
+                          {r.checkOutAt
+                            ? new Date(r.checkOutAt).toLocaleTimeString("vi-VN", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "Đang trực"}
+                          {r.workedMinutes != null ? ` (${r.workedMinutes} phút)` : ""}
+                        </span>
+                        <span className="font-semibold text-brand-deep">
+                          {r.streakDay} ngày · +{r.workPointsEarned}
+                        </span>
+                      </div>
+                      {r.shiftNote && <p className="text-xs text-muted">{r.shiftNote}</p>}
+                    </li>
+                  ))}
+                </ul>
+                <div className="hidden md:block">
+                <Table
+                  head={[
+                    "Ngày trực",
+                    "Nhân viên",
+                    "Vào / Ra ca",
+                    "Thời lượng",
+                    "Chuỗi · Điểm ca",
+                    "Ghi chú bàn giao ca",
+                  ]}
+                >
+                  {displayRows.map((r) => (
+                    <tr key={r.attendanceId}>
+                      <Td className="tabular-nums font-semibold text-ink whitespace-nowrap">
+                        {r.workDate}
+                      </Td>
+                      <Td>
+                        <span className="font-semibold text-ink">{r.staffName}</span>
+                        <span className="block text-xs text-muted">
+                          {r.staffCode} · {r.department || "Vận hành"}
+                        </span>
+                      </Td>
+                      <Td className="tabular-nums text-xs whitespace-nowrap">
+                        {new Date(r.checkInAt).toLocaleTimeString("vi-VN", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}{" "}
+                        →{" "}
+                        {r.checkOutAt
+                          ? new Date(r.checkOutAt).toLocaleTimeString("vi-VN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : "Đang trực"}
+                      </Td>
+                      <Td className="tabular-nums whitespace-nowrap">
+                        {r.workedMinutes != null ? `${r.workedMinutes} phút` : "—"}
+                      </Td>
+                      <Td className="tabular-nums whitespace-nowrap">
+                        <span className="font-semibold text-brand-deep">
+                          {r.streakDay} ngày · +{r.workPointsEarned}
+                        </span>
+                      </Td>
+                      <Td className="text-xs text-body">{r.shiftNote || "—"}</Td>
+                    </tr>
+                  ))}
+                </Table>
+                </div>
+                <PaginationBar
+                  page={attPage}
+                  pageSize={FIXED_PAGE_SIZE}
+                  totalCount={displayTotal}
+                  onPageChange={setAttPage}
+                  itemLabel="bản ghi chấm công"
+                />
+              </>
+            )
+          })()}
+        </section>
+      ) : (
+        <>
+
       <form onSubmit={add} noValidate className="card flex flex-col gap-5 p-5 md:p-6">
+        <FormRequiredLegend />
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Họ và tên">
+          <Field label="Họ và tên" required>
             <input
               className="input"
               value={name}
@@ -298,7 +630,7 @@ export default function StaffAccounts() {
               placeholder="Nguyễn Văn A"
             />
           </Field>
-          <Field label="Email công việc">
+          <Field label="Email công việc" required>
             <input
               className="input"
               type="email"
@@ -307,7 +639,7 @@ export default function StaffAccounts() {
               placeholder="ten@ecolink.vn"
             />
           </Field>
-          <Field label="Phòng ban">
+          <Field label="Phòng ban" required>
             <input
               className="input"
               value={department}
@@ -315,7 +647,7 @@ export default function StaffAccounts() {
               placeholder="Vận hành & Kiểm duyệt"
             />
           </Field>
-          <Field label="Chức vụ">
+          <Field label="Chức vụ" required>
             <input
               className="input"
               value={position}
@@ -333,6 +665,14 @@ export default function StaffAccounts() {
             />
           </Field>
         </div>
+        {formErr && (
+          <p
+            role="alert"
+            className="rounded-xl border border-warn/30 bg-warn/5 px-3.5 py-2 text-[13px] font-semibold text-warn"
+          >
+            {formErr}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-4 border-t border-line-soft pt-4">
           <button type="submit" disabled={submitting} className="btn-primary h-11 px-6">
             {submitting ? "Đang khởi tạo..." : "Tạo tài khoản nhân viên"}
@@ -344,6 +684,14 @@ export default function StaffAccounts() {
           )}
         </div>
       </form>
+      {actionErr && (
+        <p
+          role="alert"
+          className="rounded-xl border border-warn/30 bg-warn/5 px-4 py-3 text-[13px] font-semibold text-warn"
+        >
+          {actionErr}
+        </p>
+      )}
 
       <SearchFilterBar
         value={search}
@@ -372,6 +720,55 @@ export default function StaffAccounts() {
       </SearchFilterBar>
 
       <div>
+        {loading ? (
+          <TableSkeleton rows={5} />
+        ) : (
+        <>
+        {pagedStaff.length === 0 ? (
+          <p className="card px-4 py-6 text-center text-xs text-muted md:hidden">
+            Không có tài khoản nhân viên nào khớp bộ lọc.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-3 md:hidden">
+            {pagedStaff.map((s) => (
+              <li key={s.backendUserId ?? s.id} className="card flex flex-col gap-2.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-ink break-words">{s.name}</p>
+                    <p className="text-xs text-muted break-all">
+                      {s.id} · {s.email}
+                    </p>
+                  </div>
+                  <Status tone={s.status === "active" ? "ok" : "off"}>
+                    {s.status === "active" ? "Hoạt động" : "Đã khoá"}
+                  </Status>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+                  <span>{s.department}</span>
+                  <span>{s.position}</span>
+                  <span className="tabular-nums">{s.perms.length} quyền</span>
+                </div>
+                <div className="flex gap-4 border-t border-line-soft pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(s)}
+                    className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:underline"
+                  >
+                    Sửa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLockModal(s)}
+                    className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline"
+                  >
+                    {s.status === "active" ? "Khoá" : "Mở khoá"}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="hidden md:block">
         <Table head={["Mã NV", "Họ tên", "Email", "Phòng ban", "Số quyền", "Trạng thái", ""]}>
           {pagedStaff.length === 0 ? (
             <tr>
@@ -417,19 +814,23 @@ export default function StaffAccounts() {
             ))
           )}
         </Table>
+        </div>
         <PaginationBar
           page={page}
           pageSize={pageSize}
           totalCount={filteredStaff.length}
           onPageChange={setPage}
-          onPageSizeChange={setPageSize}
           itemLabel="nhân viên"
         />
+        </>
+        )}
       </div>
 
       <p className="max-w-[70ch] text-sm leading-6 text-muted">
         Nhân viên bị khoá sẽ ngay lập tức bị thu hồi phiên đăng nhập (Refresh Token + bộ chặn trạng thái JWT). Hồ sơ nhân viên không xoá cứng để giữ nguyên dấu vết kiểm duyệt AI, biên bản khiếu nại và nhật ký kiểm toán.
       </p>
+        </>
+      )}
 
       {editTarget && (
         <div
@@ -438,27 +839,28 @@ export default function StaffAccounts() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4"
         >
           <form
+            noValidate
             onSubmit={submitEdit}
             className="card flex w-full max-w-md flex-col gap-4 bg-white p-6 shadow-xl"
           >
             <h2 className="text-lg font-bold text-ink">
               Cập nhật nhân sự · {editTarget.id}
             </h2>
-            <Field label="Họ và tên">
+            <Field label="Họ và tên" required>
               <input
                 className="input"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
               />
             </Field>
-            <Field label="Phòng ban">
+            <Field label="Phòng ban" required>
               <input
                 className="input"
                 value={editDept}
                 onChange={(e) => setEditDept(e.target.value)}
               />
             </Field>
-            <Field label="Chức vụ">
+            <Field label="Chức vụ" required>
               <input
                 className="input"
                 value={editPos}
@@ -477,7 +879,11 @@ export default function StaffAccounts() {
                 placeholder="Tối thiểu 8 ký tự"
               />
             </Field>
-            {modalError && <p className="text-[13px] font-semibold text-warn">{modalError}</p>}
+            {modalError && (
+              <p role="alert" className="text-[13px] font-semibold text-warn">
+                {modalError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 border-t border-line-soft pt-3">
               <button
                 type="button"
@@ -505,6 +911,7 @@ export default function StaffAccounts() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4"
         >
           <form
+            noValidate
             onSubmit={submitLock}
             className="card flex w-full max-w-md flex-col gap-4 bg-white p-6 shadow-xl"
           >
@@ -513,7 +920,7 @@ export default function StaffAccounts() {
                 ? `Khoá nhân viên ${lockTarget.name}`
                 : `Mở khoá nhân viên ${lockTarget.name}`}
             </h2>
-            <Field label="Lý do kiểm toán (bắt buộc >= 10 ký tự)">
+            <Field label="Lý do kiểm toán (bắt buộc >= 10 ký tự)" required>
               <textarea
                 className="input min-h-[90px] py-2"
                 value={lockReason}
@@ -522,7 +929,11 @@ export default function StaffAccounts() {
                 required
               />
             </Field>
-            {modalError && <p className="text-[13px] font-semibold text-warn">{modalError}</p>}
+            {modalError && (
+              <p role="alert" className="text-[13px] font-semibold text-warn">
+                {modalError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 border-t border-line-soft pt-3">
               <button
                 type="button"

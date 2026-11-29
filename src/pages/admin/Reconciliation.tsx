@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { Download, FileJson, RefreshCw, ShieldCheck, Wrench, X } from "lucide-react"
-import PaginationBar, { extractPagedMeta, paginateItems } from "@/components/PaginationBar"
-import { Empty, Field, PageHead, Stat, Status, Table, Td } from "@/components/admin/ui"
+import PaginationBar, { extractPagedMeta, FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
+import { Empty, Field, FormRequiredLegend, PageHead, Stat, StatRow, Status, Table, Td } from "@/components/admin/ui"
 import { fmtInt, fmtVnd } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
+import { initApiLoading, initApiState } from "@/lib/hydration"
 import { maskEmailClient, maskPhoneClient } from "@/lib/governanceApi"
 import {
   exportReconciliationReportBlob,
@@ -13,7 +14,7 @@ import {
   type ReconciliationLedgerItemDto,
   type ReconciliationSummaryDto,
 } from "@/lib/servicePackageApi"
-import { getAccessToken } from "@/lib/session"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 
 const DEMO_SUMMARY: ReconciliationSummaryDto = {
   totalMatchedRevenueVnd: 1_118_000,
@@ -250,17 +251,30 @@ const RESOLUTION_ACTION_OPTIONS: {
  *   - `PATCH /api/v1/admin/reconciliations/orders/{orderCode}/resolve` (STT 128)
  *   - `GET /api/v1/admin/reconciliations/export` (STT 129) */
 export default function Reconciliation() {
-  const [summary, setSummary] = useState<ReconciliationSummaryDto>(DEMO_SUMMARY)
-  const [rows, setRows] = useState<ReconciliationLedgerItemDto[]>(DEMO_LEDGER)
+  const [summary, setSummary] = useState<ReconciliationSummaryDto>(() =>
+    initApiState(
+      {
+        totalMatchedRevenueVnd: 0,
+        pendingOrdersCount: 0,
+        openAnomaliesCount: 0,
+        totalDiscrepancyVnd: 0,
+        totalRefundedVnd: 0,
+      },
+      DEMO_SUMMARY,
+    ),
+  )
+  const [rows, setRows] = useState<ReconciliationLedgerItemDto[]>(() =>
+    initApiState([], DEMO_LEDGER),
+  )
   const [statusFilter, setStatusFilter] = useState<string>("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebouncedValue(search, 300)
   const [fromDate, setFromDate] = useState("")
   const [toDate, setToDate] = useState("")
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(15)
-  const [totalCount, setTotalCount] = useState(DEMO_LEDGER.length)
-  const [loading, setLoading] = useState(false)
+  const pageSize = FIXED_PAGE_SIZE
+  const [totalCount, setTotalCount] = useState(() => initApiState(0, DEMO_LEDGER.length))
+  const [loading, setLoading] = useState(() => initApiLoading(Boolean(getAccessToken()) || hasLiveBackendAuth()))
   const [exportingFormat, setExportingFormat] = useState<"csv" | "xlsx" | null>(null)
   const [flash, setFlash] = useState("")
   const [errMsg, setErrMsg] = useState("")
@@ -278,7 +292,7 @@ export default function Reconciliation() {
   const [resolveErr, setResolveErr] = useState("")
 
   const loadLedger = useCallback(async () => {
-    if (!getAccessToken()) return
+    if (!getAccessToken() && !hasLiveBackendAuth()) return
     setLoading(true)
     setErrMsg("")
     try {
@@ -306,7 +320,7 @@ export default function Reconciliation() {
     void loadLedger()
   }, [loadLedger])
 
-  const filteredRows = getAccessToken()
+  const filteredRows = getAccessToken() || hasLiveBackendAuth()
     ? rows
     : rows.filter((r) => {
         const hitStatus =
@@ -320,10 +334,10 @@ export default function Reconciliation() {
           (r.paymentReference ?? "").toLowerCase().includes(kw)
         return hitStatus && hitKw
       })
-  const displayedRows = getAccessToken()
+  const displayedRows = getAccessToken() || hasLiveBackendAuth()
     ? filteredRows
     : paginateItems(filteredRows, page, pageSize)
-  const effectiveTotal = getAccessToken() ? totalCount : filteredRows.length
+  const effectiveTotal = getAccessToken() || hasLiveBackendAuth() ? totalCount : filteredRows.length
 
   const openResolveModal = (item: ReconciliationLedgerItemDto) => {
     const rec = item.reconciliationStatus.toUpperCase()
@@ -346,18 +360,29 @@ export default function Reconciliation() {
     if (!resolvingItem) return
     setResolveErr("")
 
-    if (action === "ManualMatchOrder" && targetOrderCode.trim().length < 6) {
-      setResolveErr("Vui lòng nhập mã đơn hàng ECO... cần khớp thủ công.")
+    if (
+      action === "ManualMatchOrder" &&
+      (targetOrderCode.trim().length < 6 || !/^ECO[A-Z0-9-]+$/i.test(targetOrderCode.trim()))
+    ) {
+      setResolveErr("Vui lòng nhập mã đơn hàng ECO... hợp lệ cần khớp thủ công.")
       return
     }
-    if (resolutionNote.trim().length < 10) {
-      setResolveErr("Biên bản ghi chú đối soát phải dài tối thiểu 10 ký tự (BR-PAY-06).")
+    if (
+      (action === "MarkRefunded" || action === "MarkExcessRefunded") &&
+      !resolutionBankRef.trim()
+    ) {
+      setResolveErr("Vui lòng nhập mã tham chiếu hoàn tiền ngân hàng khi xác nhận đã hoàn tiền.")
+      return
+    }
+    const cleanNote = resolutionNote.trim()
+    if (cleanNote.length < 10 || cleanNote.length > 500) {
+      setResolveErr("Biên bản ghi chú đối soát phải từ 10 đến 500 ký tự (BR-PAY-06).")
       return
     }
 
     setResolving(true)
     try {
-      if (!getAccessToken()) {
+      if (!getAccessToken() && !hasLiveBackendAuth()) {
         setRows((prev) =>
           prev.map((row) =>
             row.referenceCode === resolvingItem.referenceCode
@@ -408,10 +433,14 @@ export default function Reconciliation() {
   }
 
   const handleExport = async (format: "csv" | "xlsx") => {
-    setExportingFormat(format)
     setErrMsg("")
+    if (fromDate && toDate && fromDate > toDate) {
+      setErrMsg("Khoảng thời gian không hợp lệ: Từ ngày không được lớn hơn Đến ngày.")
+      return
+    }
+    setExportingFormat(format)
     try {
-      if (!getAccessToken()) {
+      if (!getAccessToken() && !hasLiveBackendAuth()) {
         const bom = "\uFEFF"
         const header = "MaThamChieu,KhachHang,EmailChe,SoDienThoaiChe,Goi,KienVongVND,ThucNhanVND,ChenhLechVND,TrangThai\n"
         const body = filteredRows
@@ -502,7 +531,7 @@ export default function Reconciliation() {
       />
 
       {/* Dải 4 Stat tài chính chuẩn A-11 */}
-      <div className="grid gap-6 border-b border-line-soft pb-6 sm:grid-cols-2 lg:grid-cols-4">
+      <StatRow>
         <Stat
           label="Doanh thu khớp lệnh"
           value={fmtVnd(summary.totalMatchedRevenueVnd)}
@@ -523,7 +552,7 @@ export default function Reconciliation() {
           value={fmtVnd(summary.totalRefundedVnd)}
           note={`Đơn chờ chuyển: ${fmtInt(summary.pendingOrdersCount)}`}
         />
-      </div>
+      </StatRow>
 
       {flash && (
         <p role="status" className="flex items-center gap-2 rounded-lg border border-brand/30 bg-brand/8 px-3.5 py-2.5 text-xs font-semibold text-brand-deep">
@@ -562,7 +591,7 @@ export default function Reconciliation() {
         <div className="grid gap-3 sm:grid-cols-[1fr_160px_160px]">
           <input
             type="search"
-            className="input h-9 text-xs"
+            className="input h-10 text-xs"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value)
@@ -573,7 +602,7 @@ export default function Reconciliation() {
           <input
             type="date"
             aria-label="Từ ngày"
-            className="input h-9 text-xs"
+            className="input h-10 text-xs"
             value={fromDate}
             onChange={(e) => {
               setFromDate(e.target.value)
@@ -583,7 +612,7 @@ export default function Reconciliation() {
           <input
             type="date"
             aria-label="Đến ngày"
-            className="input h-9 text-xs"
+            className="input h-10 text-xs"
             value={toDate}
             onChange={(e) => {
               setToDate(e.target.value)
@@ -597,6 +626,83 @@ export default function Reconciliation() {
         <Empty>Không có giao dịch đối soát nào khớp với bộ lọc hiện tại.</Empty>
       ) : (
         <>
+        <ul className="flex flex-col gap-3 md:hidden">
+          {displayedRows.map((item) => {
+            const st = reconciliationBadge(item.reconciliationStatus)
+            const sUpper = item.reconciliationStatus.toUpperCase()
+            const needsResolve =
+              sUpper === "UNDERPAID" ||
+              sUpper === "OVERPAID" ||
+              sUpper === "LATETRANSFER" ||
+              sUpper === "UNMATCHEDREFERENCE"
+
+            return (
+              <li key={`${item.recordType}-${item.referenceCode}`} className="card flex flex-col gap-2.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs font-bold text-ink break-all">
+                      {item.referenceCode}
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      {item.bankCode} {item.paymentReference ? `· ${item.paymentReference}` : ""}
+                    </p>
+                  </div>
+                  <Status tone={st.tone}>{st.label}</Status>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-ink">{item.payerName}</p>
+                    <p className="text-[11px] text-muted">{item.packageName || "—"}</p>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <p className="font-bold text-ink">{fmtVnd(item.paidAmountVnd)}</p>
+                    <p
+                      className={`text-[11px] font-bold ${
+                        item.discrepancyVnd === 0
+                          ? "text-muted"
+                          : item.discrepancyVnd < 0
+                            ? "text-warn"
+                            : "text-amber-700"
+                      }`}
+                    >
+                      Lệch: {item.discrepancyVnd > 0 ? `+${fmtVnd(item.discrepancyVnd)}` : fmtVnd(item.discrepancyVnd)}
+                    </p>
+                  </div>
+                </div>
+                {(item.anomalyNote || item.resolutionNote) && (
+                  <p className="rounded-lg bg-surface-2/70 px-3 py-2 text-[11px] leading-4 text-body">
+                    {item.resolutionNote ? `Biên bản (${item.resolvedByName ?? "Admin"}): ${item.resolutionNote}` : item.anomalyNote}
+                  </p>
+                )}
+                {(item.rawWebhookJson || needsResolve) && (
+                  <div className="flex flex-wrap gap-2 border-t border-line-soft pt-2.5">
+                    {item.rawWebhookJson && (
+                      <button
+                        type="button"
+                        onClick={() => setInspectItem(item)}
+                        className="btn-outline inline-flex min-h-9 flex-1 items-center justify-center gap-1 px-3 text-xs font-semibold"
+                      >
+                        <FileJson className="size-3.5" />
+                        Log NH
+                      </button>
+                    )}
+                    {needsResolve && (
+                      <button
+                        type="button"
+                        onClick={() => openResolveModal(item)}
+                        className="btn-primary inline-flex min-h-9 flex-1 items-center justify-center gap-1 px-3 text-xs font-semibold"
+                      >
+                        <Wrench className="size-3.5" />
+                        Xử lý lệch
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+        <div className="hidden md:block">
         <Table
           head={[
             "Mã tham chiếu & NH",
@@ -700,13 +806,12 @@ export default function Reconciliation() {
             )
           })}
         </Table>
+        </div>
         <PaginationBar
           page={page}
           pageSize={pageSize}
           totalCount={effectiveTotal}
           onPageChange={setPage}
-          onPageSizeChange={setPageSize}
-          pageSizeOptions={[10, 15, 30, 50]}
           itemLabel="giao dịch đối soát"
         />
         </>
@@ -760,6 +865,7 @@ export default function Reconciliation() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
         >
           <form
+            noValidate
             onSubmit={(e) => void handleResolveSubmit(e)}
             className="relative w-full max-w-xl rounded-2xl border border-line bg-white p-5 shadow-2xl md:p-6"
           >
@@ -785,7 +891,8 @@ export default function Reconciliation() {
             </p>
 
             <div className="mt-4 flex flex-col gap-4">
-              <Field label="Quyết định xử lý">
+              <FormRequiredLegend />
+              <Field label="Quyết định xử lý" required>
                 <select
                   className="input"
                   value={action}
@@ -803,7 +910,7 @@ export default function Reconciliation() {
               </Field>
 
               {action === "ManualMatchOrder" && (
-                <Field label="Mã đơn hàng ECO... cần khớp thủ công" hint="Ví dụ: ECO2611161002">
+                <Field label="Mã đơn hàng ECO... cần khớp thủ công" required hint="Ví dụ: ECO2611161002">
                   <input
                     className="input font-mono uppercase"
                     value={targetOrderCode}
@@ -824,6 +931,7 @@ export default function Reconciliation() {
 
               <Field
                 label="Biên bản ghi chú đối soát (Bắt buộc >= 10 ký tự)"
+                required
                 hint="Ghi lại đầy đủ căn cứ tài chính để lưu Audit Log bất biến."
               >
                 <textarea
