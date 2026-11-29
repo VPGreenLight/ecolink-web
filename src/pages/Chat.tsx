@@ -9,8 +9,10 @@ import {
   Clock,
   ImagePlus,
   Info,
+  Layers,
   MapPin,
   MessageSquare,
+  Package,
   Plus,
   Search,
   SendHorizontal,
@@ -21,6 +23,7 @@ import {
 import HandoverRequestModal, { type HandoverCreatedPayload } from "@/components/HandoverRequestModal"
 import { RequiredMark } from "@/components/Portal"
 import { ADDRESS } from "@/data/map"
+import { WASTES } from "@/data/waste"
 import {
   TIME_SLOTS,
   formatCombinedAppointmentSlot,
@@ -69,6 +72,7 @@ const CHAT_WASTE_CATEGORIES = [
 interface ChatSessionItem {
   id: string
   displayCode: string
+  citizenUserId?: string
   partner: string
   partnerId?: string
   recyclerId?: string
@@ -78,6 +82,7 @@ interface ChatSessionItem {
   isInquiryOnly?: boolean
   address?: string
   categoryCode?: string
+  lines?: { wasteId: string; kg: number }[]
   weightKg?: number
   pricePerKg?: number
   lastMessagePreview?: string
@@ -85,6 +90,158 @@ interface ChatSessionItem {
   lastMessageSenderRole?: string
   lastMessageAt?: string
   unreadCount: number
+}
+
+interface PartnerConversationGroup {
+  groupKey: string
+  partnerName: string
+  partnerId?: string
+  recyclerId?: string
+  citizenUserId?: string
+  address?: string
+  orders: ChatSessionItem[]
+  primaryOrder: ChatSessionItem
+  latestOrder: ChatSessionItem
+  lastActivityAt?: string
+  totalUnreadCount: number
+  activeOrderCount: number
+}
+
+const CLOSED_CHAT_STATUSES = new Set([
+  "cancelled",
+  "canceled",
+  "rejected",
+  "declined",
+  "broken",
+  "expired",
+])
+
+const GENERIC_PARTNER_NAMES = new Set([
+  "",
+  "vựa thu mua ecolink",
+  "cơ sở thu mua ecolink",
+  "cơ sở thu mua",
+  "người dân ecolink",
+])
+
+function normPartnerName(s?: string | null): string {
+  return (s ?? "").trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+function isGenericPartnerName(s?: string | null): boolean {
+  return GENERIC_PARTNER_NAMES.has(normPartnerName(s))
+}
+
+function isOrderChatWritable(item?: { rawStatus?: string; status?: string } | null): boolean {
+  if (!item) return false
+  const s = (item.rawStatus || item.status || "").trim().toLowerCase()
+  return !CLOSED_CHAT_STATUSES.has(s)
+}
+
+function wasteLineLabel(wasteId?: string | null): string {
+  const key = (wasteId ?? "").trim().toLowerCase()
+  const matched = WASTES.find((w) => w.id.toLowerCase() === key)
+  if (matched) return matched.name
+  return categoryLabel(wasteId)
+}
+
+function buildPartnerGroups(
+  orders: ChatSessionItem[],
+  isRecycler: boolean,
+): PartnerConversationGroup[] {
+  const groups: Array<{
+    groupKey: string
+    partnerName: string
+    partnerId?: string
+    recyclerId?: string
+    citizenUserId?: string
+    address?: string
+    orders: ChatSessionItem[]
+  }> = []
+
+  for (const o of orders) {
+    const oNameNorm = normPartnerName(o.partner)
+    let matched = groups.find((g) => {
+      if (isRecycler) {
+        if (o.citizenUserId && g.citizenUserId) {
+          return o.citizenUserId === g.citizenUserId
+        }
+        return !o.citizenUserId && !g.citizenUserId && normPartnerName(g.partnerName) === oNameNorm
+      }
+      if (o.recyclerId && (g.recyclerId === o.recyclerId || g.partnerId === o.recyclerId)) {
+        return true
+      }
+      if (o.partnerId && (g.partnerId === o.partnerId || g.recyclerId === o.partnerId)) {
+        return true
+      }
+      return (
+        Boolean(oNameNorm) &&
+        !isGenericPartnerName(o.partner) &&
+        !isGenericPartnerName(g.partnerName) &&
+        normPartnerName(g.partnerName) === oNameNorm
+      )
+    })
+
+    if (!matched) {
+      const baseKey = isRecycler
+        ? o.citizenUserId || oNameNorm || o.id
+        : o.recyclerId || o.partnerId || oNameNorm || o.id
+      matched = {
+        groupKey: baseKey,
+        partnerName: o.partner,
+        partnerId: o.partnerId,
+        recyclerId: o.recyclerId,
+        citizenUserId: o.citizenUserId,
+        address: o.address,
+        orders: [o],
+      }
+      groups.push(matched)
+    } else {
+      matched.orders.push(o)
+      if (!matched.partnerId && o.partnerId) matched.partnerId = o.partnerId
+      if (!matched.recyclerId && o.recyclerId) matched.recyclerId = o.recyclerId
+      if (!matched.citizenUserId && o.citizenUserId) matched.citizenUserId = o.citizenUserId
+      if (!matched.address && o.address) matched.address = o.address
+      if (isGenericPartnerName(matched.partnerName) && !isGenericPartnerName(o.partner)) {
+        matched.partnerName = o.partner
+      }
+    }
+  }
+
+  const parsedTs = (iso?: string): number => {
+    if (!iso) return 0
+    const t = Date.parse(iso)
+    return Number.isNaN(t) ? 0 : t
+  }
+
+  return groups
+    .map((g) => {
+      const sortedOrders = [...g.orders].sort((a, b) => {
+        const diff = parsedTs(b.lastMessageAt) - parsedTs(a.lastMessageAt)
+        return diff !== 0 ? diff : 0
+      })
+      const primaryOrder =
+        sortedOrders.find((o) => (o.unreadCount || 0) > 0) ||
+        sortedOrders.find((o) => !orderStatusMeta(o).isClosed && !o.isInquiryOnly) ||
+        sortedOrders.find((o) => !orderStatusMeta(o).isClosed) ||
+        sortedOrders[0]
+      const latestOrder = sortedOrders[0]
+      const totalUnreadCount = sortedOrders.reduce((sum, o) => sum + (o.unreadCount || 0), 0)
+      const activeOrderCount = sortedOrders.filter(
+        (o) => !orderStatusMeta(o).isClosed && !o.isInquiryOnly,
+      ).length
+
+      return {
+        ...g,
+        orders: sortedOrders,
+        primaryOrder,
+        latestOrder,
+        lastActivityAt: latestOrder.lastMessageAt,
+        totalUnreadCount,
+        activeOrderCount,
+      }
+    })
+    .sort((a, b) => parsedTs(b.lastActivityAt) - parsedTs(a.lastActivityAt))
 }
 
 const AVATAR_TONES = [
@@ -264,9 +421,11 @@ export default function Chat() {
 
   // Modal tạo yêu cầu bàn giao tích hợp trực tiếp trong /chat (thay thế trang /user/handover)
   const [handoverModalOpen, setHandoverModalOpen] = useState(false)
+  const [handoverLockPartner, setHandoverLockPartner] = useState(false)
 
   useEffect(() => {
     if (!wantsNewHandover || role === "recycler") return
+    setHandoverLockPartner(Boolean(partnerIdParam || partnerFromMap))
     setHandoverModalOpen(true)
     setSearchParams(
       (prev) => {
@@ -275,12 +434,15 @@ export default function Chat() {
       },
       { replace: true },
     )
-  }, [wantsNewHandover, role, setSearchParams])
+  }, [wantsNewHandover, role, partnerIdParam, partnerFromMap, setSearchParams])
 
-  // Trạng thái đơn hiện tại
+  // Trạng thái đơn hiện tại & đa đơn trong cùng phòng chat
   const [currentOrderId, setCurrentOrderId] = useState<string>(orderIdParam || "")
 
   const [thread, setThread] = useState<OrderChatThreadDto | null>(null)
+  const [timelineMode, setTimelineMode] = useState<"single" | "merged">("single")
+  const [groupThreadsMap, setGroupThreadsMap] = useState<Record<string, OrderChatThreadDto>>({})
+  const [loadingMergedThreads, setLoadingMergedThreads] = useState(false)
   const [loading, setLoading] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -317,8 +479,8 @@ export default function Chat() {
   const [proposalErr, setProposalErr] = useState<string>("")
   const [submittingProposal, setSubmittingProposal] = useState(false)
   const [pendingConfirm, setPendingConfirm] = useState<
-    | { kind: "proposal"; messageId: string; isAccepted: boolean }
-    | { kind: "initial" }
+    | { kind: "proposal"; orderId: string; messageId: string; isAccepted: boolean }
+    | { kind: "initial"; orderId: string }
     | null
   >(null)
   const [confirmingAction, setConfirmingAction] = useState(false)
@@ -371,6 +533,7 @@ export default function Chat() {
       return {
         id: rawId,
         displayCode,
+        citizenUserId: o.citizenUserId,
         partner: isRecycler
           ? o.citizenName || `Người dân (${displayCode})`
           : o.recycler || "Vựa thu mua EcoLink",
@@ -382,6 +545,7 @@ export default function Chat() {
         isInquiryOnly: o.isInquiryOnly,
         address: o.address,
         categoryCode: o.categoryCode || o.lines?.[0]?.wasteId,
+        lines: o.lines,
         weightKg: weightSum > 0 ? weightSum : undefined,
         pricePerKg: o.agreedPricePerKg ?? o.initialPricePerKg,
         lastMessagePreview: o.lastMessagePreview,
@@ -391,6 +555,60 @@ export default function Chat() {
         unreadCount: rawId === currentOrderIdRef.current ? 0 : (o.unreadCount ?? 0),
       }
     })
+
+  const partnerGroups = useMemo(
+    () => buildPartnerGroups(availableOrders, isRecycler),
+    [availableOrders, isRecycler],
+  )
+
+  const activePartnerGroup = useMemo(() => {
+    if (currentOrderId) {
+      const byOrder = partnerGroups.find((g) => g.orders.some((o) => o.id === currentOrderId))
+      if (byOrder) return byOrder
+    }
+    if (hasPartnerContext) {
+      const targetNorm = normPartnerName(partnerFromMap)
+      return (
+        partnerGroups.find((g) => {
+          const idMatch =
+            Boolean(partnerIdParam) &&
+            (g.partnerId === partnerIdParam || g.recyclerId === partnerIdParam)
+          const nameMatch =
+            Boolean(targetNorm) &&
+            !isGenericPartnerName(g.partnerName) &&
+            normPartnerName(g.partnerName) === targetNorm
+          return idMatch || nameMatch
+        }) ?? null
+      )
+    }
+    return null
+  }, [partnerGroups, currentOrderId, hasPartnerContext, partnerIdParam, partnerFromMap])
+
+  const activePartnerGroupRef = useRef<PartnerConversationGroup | null>(null)
+  activePartnerGroupRef.current = activePartnerGroup
+  const timelineModeRef = useRef<"single" | "merged">(timelineMode)
+  timelineModeRef.current = timelineMode
+
+  const cacheThread = (nextThread: OrderChatThreadDto) => {
+    setGroupThreadsMap((prev) => ({ ...prev, [nextThread.orderId]: nextThread }))
+    if (nextThread.orderId === currentOrderIdRef.current) {
+      setThread(nextThread)
+    }
+  }
+
+  const updateCachedThread = (
+    orderId: string,
+    updater: (prev: OrderChatThreadDto) => OrderChatThreadDto,
+  ) => {
+    setGroupThreadsMap((prev) => {
+      const existing = prev[orderId]
+      if (!existing) return prev
+      return { ...prev, [orderId]: updater(existing) }
+    })
+    if (orderId === currentOrderIdRef.current) {
+      setThread((prev) => (prev && prev.orderId === orderId ? updater(prev) : prev))
+    }
+  }
 
   const touchOrderPreview = (
     orderId: string,
@@ -472,11 +690,12 @@ export default function Chat() {
                 (o.partnerId === partnerIdParam || o.recyclerId === partnerIdParam)
               const nameMatch =
                 Boolean(partnerFromMap) &&
-                o.partner.trim().toLowerCase() === partnerFromMap!.trim().toLowerCase()
+                normPartnerName(o.partner) === normPartnerName(partnerFromMap)
               return idMatch || nameMatch
             })
             const preferredMatch =
-              partnerMatches.find((o) => o.status === "pending" || o.status === "accepted") ||
+              partnerMatches.find((o) => !orderStatusMeta(o).isClosed && !o.isInquiryOnly) ||
+              partnerMatches.find((o) => !orderStatusMeta(o).isClosed) ||
               partnerMatches[0]
 
             if (preferredMatch) {
@@ -497,13 +716,15 @@ export default function Chat() {
               setLoading(false)
             }
           } else if (formatted.length > 0) {
-            setCurrentOrderId(formatted[0].id)
+            const grouped = buildPartnerGroups(formatted, isRecycler)
+            const initialOrder = grouped[0]?.primaryOrder ?? formatted[0]
+            setCurrentOrderId(initialOrder.id)
             setAvailableOrders((prev) =>
-              prev.map((o, i) => (i === 0 ? { ...o, unreadCount: 0 } : o)),
+              prev.map((o) => (o.id === initialOrder.id ? { ...o, unreadCount: 0 } : o)),
             )
             setSearchParams(
               (prev) => {
-                prev.set("orderId", formatted[0].id)
+                prev.set("orderId", initialOrder.id)
                 return prev
               },
               { replace: true },
@@ -562,6 +783,7 @@ export default function Chat() {
         const data = await getOrderChatThread(currentOrderId)
         if (!active) return
         setThread(data)
+        setGroupThreadsMap((prev) => ({ ...prev, [currentOrderId]: data }))
         if (!data.isInquiryOnly) {
           if (data.initialPricePerKg) {
             setProposalPrice(data.agreedPricePerKg || data.initialPricePerKg || 7500)
@@ -598,6 +820,49 @@ export default function Chat() {
     }
   }, [currentOrderId, ordersLoaded])
 
+  // 2b. Tải đồng bộ lịch sử nhiều đơn trong cùng phòng khi bật chế độ Gộp tất cả
+  useEffect(() => {
+    if (timelineMode !== "merged" || !activePartnerGroup || activePartnerGroup.orders.length <= 1) {
+      return
+    }
+
+    const targetOrders = activePartnerGroup.orders.slice(0, 10)
+    const unreadIds = targetOrders.filter((o) => (o.unreadCount || 0) > 0).map((o) => o.id)
+    if (unreadIds.length > 0) {
+      const unreadSet = new Set(unreadIds)
+      setAvailableOrders((prev) =>
+        prev.map((o) => (unreadSet.has(o.id) ? { ...o, unreadCount: 0 } : o)),
+      )
+      for (const uid of unreadIds) {
+        markMessagesAsRead(uid).catch(() => {})
+      }
+    }
+
+    const missingIds = targetOrders.map((o) => o.id).filter((id) => !groupThreadsMap[id])
+    if (missingIds.length === 0) return
+
+    let active = true
+    setLoadingMergedThreads(true)
+    void Promise.all(missingIds.map((id) => getOrderChatThread(id).catch(() => null)))
+      .then((results) => {
+        if (!active) return
+        setGroupThreadsMap((prev) => {
+          const next = { ...prev }
+          for (const t of results) {
+            if (t) next[t.orderId] = t
+          }
+          return next
+        })
+      })
+      .finally(() => {
+        if (active) setLoadingMergedThreads(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [timelineMode, activePartnerGroup, groupThreadsMap])
+
   // Tham chiếu khung cuộn tin nhắn (cuộn nội bộ trong khung, không kéo trôi window)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const lastScrollSigRef = useRef<string>("")
@@ -613,20 +878,35 @@ export default function Chat() {
   useEffect(() => {
     const container = messagesContainerRef.current
     if (!container) return
+    const activeOrdersCount =
+      timelineMode === "merged"
+        ? (activePartnerGroup?.orders.reduce(
+            (sum, o) => sum + (groupThreadsMap[o.id]?.messages.items.length ?? 0),
+            0,
+          ) ?? 0)
+        : (thread?.messages.items.length ?? 0)
     const items = thread?.messages.items ?? []
     const lastId = items[items.length - 1]?.id ?? ""
-    const nextSig = `${currentOrderId ?? "offline"}|${items.length}|${lastId}|${partnerTyping ? "1" : "0"}`
+    const nextSig = `${timelineMode}|${activePartnerGroup?.groupKey ?? ""}|${currentOrderId ?? "offline"}|${activeOrdersCount}|${lastId}|${partnerTyping ? "1" : "0"}`
     if (lastScrollSigRef.current === nextSig) return
-    const switchedOrder = !lastScrollSigRef.current.startsWith(
-      `${currentOrderId ?? "offline"}|`,
-    )
+    const switchedOrder = !lastScrollSigRef.current.includes(`|${currentOrderId ?? "offline"}|`)
     lastScrollSigRef.current = nextSig
 
     container.scrollTo({
       top: container.scrollHeight,
       behavior: switchedOrder ? "auto" : "smooth",
     })
-  }, [currentOrderId, thread?.messages.items, partnerTyping, mobileView])
+  }, [
+    currentOrderId,
+    thread?.messages.items,
+    timelineMode,
+    activePartnerGroup,
+    groupThreadsMap,
+    partnerTyping,
+    mobileView,
+  ])
+
+  const joinedRoomsRef = useRef<Set<string>>(new Set())
 
   // 3. Khởi tạo kết nối thời gian thực SignalR Hub ngay khi mở trang Chat
   useEffect(() => {
@@ -637,6 +917,11 @@ export default function Chat() {
             ? "Đã gửi ảnh phế liệu"
             : payload.message.messageContent || "Tin nhắn mới"
         const isCurrent = payload.orderId === currentOrderIdRef.current
+        const inActiveGroup = Boolean(
+          activePartnerGroupRef.current?.orders.some((o) => o.id === payload.orderId),
+        )
+        const isVisibleInView =
+          isCurrent || (timelineModeRef.current === "merged" && inActiveGroup)
         const sentByOther =
           Boolean(sessionIdRef.current) && payload.message.senderUserId !== sessionIdRef.current
 
@@ -644,26 +929,26 @@ export default function Chat() {
           payload.orderId,
           preview,
           payload.message.sentAt,
-          isCurrent ? 0 : sentByOther ? 1 : 0,
+          isVisibleInView ? 0 : sentByOther ? 1 : 0,
           {
             senderId: payload.message.senderUserId,
             senderRole: payload.message.senderRole,
           },
         )
 
-        if (isCurrent) {
-          setThread((prev) => {
-            if (!prev) return prev
-            if (prev.messages.items.some((m) => m.id === payload.message.id)) return prev
-            return {
-              ...prev,
-              messages: {
-                ...prev.messages,
-                items: [...prev.messages.items, payload.message],
-                totalRecords: prev.messages.totalRecords + 1,
-              },
-            }
-          })
+        updateCachedThread(payload.orderId, (prev) => {
+          if (prev.messages.items.some((m) => m.id === payload.message.id)) return prev
+          return {
+            ...prev,
+            messages: {
+              ...prev.messages,
+              items: [...prev.messages.items, payload.message],
+              totalRecords: prev.messages.totalRecords + 1,
+            },
+          }
+        })
+
+        if (isVisibleInView) {
           markMessagesAsRead(payload.orderId).catch(() => {})
         }
       },
@@ -673,6 +958,11 @@ export default function Chat() {
           ? `Đề xuất: ${nextProp.proposedPricePerKg.toLocaleString("vi-VN")} đ/kg · ${nextProp.proposedWeightKg} kg`
           : "Bản đề xuất thương lượng"
         const isCurrent = payload.orderId === currentOrderIdRef.current
+        const inActiveGroup = Boolean(
+          activePartnerGroupRef.current?.orders.some((o) => o.id === payload.orderId),
+        )
+        const isVisibleInView =
+          isCurrent || (timelineModeRef.current === "merged" && inActiveGroup)
         const sentByOther =
           Boolean(sessionIdRef.current) &&
           payload.proposalMessage.senderUserId !== sessionIdRef.current
@@ -681,7 +971,7 @@ export default function Chat() {
           payload.orderId,
           preview,
           payload.proposalMessage.sentAt,
-          isCurrent ? 0 : sentByOther ? 1 : 0,
+          isVisibleInView ? 0 : sentByOther ? 1 : 0,
           {
             senderId: payload.proposalMessage.senderUserId,
             senderRole: payload.proposalMessage.senderRole,
@@ -691,49 +981,57 @@ export default function Chat() {
           },
         )
 
-        if (isCurrent) {
-          setThread((prev) => {
-            if (!prev) return prev
-            const supersededSet = new Set(payload.supersededMessageIds || [])
-            const updatedItems = prev.messages.items.map((m) => {
-              if (supersededSet.has(m.id) && m.proposal) {
-                return {
-                  ...m,
-                  proposal: { ...m.proposal, proposalStatus: "Superseded" as const },
-                }
+        updateCachedThread(payload.orderId, (prev) => {
+          const supersededSet = new Set(payload.supersededMessageIds || [])
+          const updatedItems = prev.messages.items.map((m) => {
+            if (supersededSet.has(m.id) && m.proposal) {
+              return {
+                ...m,
+                proposal: { ...m.proposal, proposalStatus: "Superseded" as const },
               }
-              return m
-            })
-            if (!updatedItems.some((m) => m.id === payload.proposalMessage.id)) {
-              updatedItems.push(payload.proposalMessage)
             }
-            return {
-              ...prev,
-              orderStatus: "Negotiating",
-              isInquiryOnly: false,
-              initialPricePerKg:
-                prev.initialPricePerKg ?? nextProp?.proposedPricePerKg ?? prev.initialPricePerKg,
-              estimatedWeightKg: nextProp?.proposedWeightKg ?? prev.estimatedWeightKg,
-              proposedTimeSlot: nextProp?.proposedTimeSlot ?? prev.proposedTimeSlot,
-              categoryCode: nextProp?.categoryCode ?? prev.categoryCode,
-              pickupAddress: nextProp?.pickupAddress ?? prev.pickupAddress,
-              activeProposal: payload.proposalMessage,
-              messages: {
-                ...prev.messages,
-                items: updatedItems,
-                totalRecords: updatedItems.length,
-              },
-            }
+            return m
           })
+          if (!updatedItems.some((m) => m.id === payload.proposalMessage.id)) {
+            updatedItems.push(payload.proposalMessage)
+          }
+          return {
+            ...prev,
+            orderStatus: "Negotiating",
+            isInquiryOnly: false,
+            initialPricePerKg:
+              prev.initialPricePerKg ?? nextProp?.proposedPricePerKg ?? prev.initialPricePerKg,
+            estimatedWeightKg: nextProp?.proposedWeightKg ?? prev.estimatedWeightKg,
+            proposedTimeSlot: nextProp?.proposedTimeSlot ?? prev.proposedTimeSlot,
+            categoryCode: nextProp?.categoryCode ?? prev.categoryCode,
+            pickupAddress: nextProp?.pickupAddress ?? prev.pickupAddress,
+            activeProposal: payload.proposalMessage,
+            messages: {
+              ...prev.messages,
+              items: updatedItems,
+              totalRecords: updatedItems.length,
+            },
+          }
+        })
+
+        if (isVisibleInView) {
+          markMessagesAsRead(payload.orderId).catch(() => {})
         }
       },
       onProposalResponded: (payload) => {
         const isAccepted = payload.result.proposalStatus === "Accepted"
+        const isCurrent = payload.orderId === currentOrderIdRef.current
+        const inActiveGroup = Boolean(
+          activePartnerGroupRef.current?.orders.some((o) => o.id === payload.orderId),
+        )
+        const isVisibleInView =
+          isCurrent || (timelineModeRef.current === "merged" && inActiveGroup)
+
         touchOrderPreview(
           payload.orderId,
           isAccepted ? "Đã chấp thuận điều khoản thu gom" : "Đã phản hồi bản đề xuất",
           payload.result.acceptedAt || new Date().toISOString(),
-          payload.orderId === currentOrderIdRef.current ? 0 : 1,
+          isVisibleInView ? 0 : 1,
           {
             senderRole: "System",
             rawStatus: payload.result.orderStatus,
@@ -741,61 +1039,56 @@ export default function Chat() {
           },
         )
 
-        if (payload.orderId === currentOrderIdRef.current) {
-          setThread((prev) => {
-            if (!prev) return prev
-            const updatedItems = prev.messages.items.map((m) => {
-              if (m.id === payload.result.proposalMessageId && m.proposal) {
-                return {
-                  ...m,
-                  proposal: {
-                    ...m.proposal,
-                    proposalStatus: payload.result.proposalStatus,
-                  },
-                }
+        updateCachedThread(payload.orderId, (prev) => {
+          const updatedItems = prev.messages.items.map((m) => {
+            if (m.id === payload.result.proposalMessageId && m.proposal) {
+              return {
+                ...m,
+                proposal: {
+                  ...m.proposal,
+                  proposalStatus: payload.result.proposalStatus,
+                },
               }
-              return m
-            })
-
-            const sysMsg = payload.result.systemMessage
-            if (sysMsg && !updatedItems.some((m) => m.id === sysMsg.id)) {
-              updatedItems.push(sysMsg)
             }
-
-            return {
-              ...prev,
-              orderStatus: payload.result.orderStatus,
-              isProposalLocked: payload.result.isProposalLocked,
-              agreedPricePerKg: payload.result.agreedPricePerKg ?? prev.agreedPricePerKg,
-              estimatedWeightKg: payload.result.confirmedWeightKg ?? prev.estimatedWeightKg,
-              confirmedTimeSlot: payload.result.confirmedTimeSlot ?? prev.confirmedTimeSlot,
-              acceptedAt: payload.result.acceptedAt ?? prev.acceptedAt,
-              activeProposal: isAccepted ? null : prev.activeProposal,
-              messages: {
-                ...prev.messages,
-                items: updatedItems,
-                totalRecords: updatedItems.length,
-              },
-            }
+            return m
           })
-        }
+
+          const sysMsg = payload.result.systemMessage
+          if (sysMsg && !updatedItems.some((m) => m.id === sysMsg.id)) {
+            updatedItems.push(sysMsg)
+          }
+
+          return {
+            ...prev,
+            orderStatus: payload.result.orderStatus,
+            isProposalLocked: payload.result.isProposalLocked,
+            agreedPricePerKg: payload.result.agreedPricePerKg ?? prev.agreedPricePerKg,
+            estimatedWeightKg: payload.result.confirmedWeightKg ?? prev.estimatedWeightKg,
+            confirmedTimeSlot: payload.result.confirmedTimeSlot ?? prev.confirmedTimeSlot,
+            acceptedAt: payload.result.acceptedAt ?? prev.acceptedAt,
+            activeProposal: isAccepted ? null : prev.activeProposal,
+            messages: {
+              ...prev.messages,
+              items: updatedItems,
+              totalRecords: updatedItems.length,
+            },
+          }
+        })
       },
       onMessagesMarkedAsRead: (payload) => {
-        if (payload.orderId === currentOrderIdRef.current) {
-          setThread((prev) => {
-            if (!prev) return prev
-            return {
-              ...prev,
-              messages: {
-                ...prev.messages,
-                items: prev.messages.items.map((m) => ({ ...m, isRead: true })),
-              },
-            }
-          })
-        }
+        updateCachedThread(payload.orderId, (prev) => ({
+          ...prev,
+          messages: {
+            ...prev.messages,
+            items: prev.messages.items.map((m) => ({ ...m, isRead: true })),
+          },
+        }))
       },
       onUserTypingChanged: (payload) => {
-        if (payload.orderId === currentOrderIdRef.current) {
+        const inActiveGroup = Boolean(
+          activePartnerGroupRef.current?.orders.some((o) => o.id === payload.orderId),
+        )
+        if (payload.orderId === currentOrderIdRef.current || inActiveGroup) {
           if (payload.isTyping) {
             setPartnerTyping(true)
             if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
@@ -814,6 +1107,10 @@ export default function Chat() {
           .then((res) => {
             setAvailableOrders(formatOrdersForList(res.orders))
             const activeId = currentOrderIdRef.current
+            const inActiveGroup = Boolean(
+              payload?.orderId &&
+                activePartnerGroupRef.current?.orders.some((o) => o.id === payload.orderId),
+            )
             if (!activeId && !hasPartnerContextRef.current && payload?.orderId) {
               setCurrentOrderId(payload.orderId)
               setSearchParams(
@@ -824,13 +1121,14 @@ export default function Chat() {
                 { replace: true },
               )
             } else if (
-              activeId &&
-              payload?.orderId === activeId &&
+              payload?.orderId &&
+              (payload.orderId === activeId ||
+                (timelineModeRef.current === "merged" && inActiveGroup)) &&
               (payload.eventType === "OrderStatusUpdated" ||
                 payload.eventType === "OrderTimeSlotUpdated")
             ) {
-              void getOrderChatThread(activeId)
-                .then((fresh) => setThread(fresh))
+              void getOrderChatThread(payload.orderId)
+                .then(cacheThread)
                 .catch(() => {})
             }
           })
@@ -839,12 +1137,24 @@ export default function Chat() {
       onReconnecting: () => setConnectionStatus("reconnecting"),
       onReconnected: () => {
         setConnectionStatus("connected")
-        const activeId = currentOrderIdRef.current
-        if (hub && isGuid(activeId)) {
-          joinOrderChatRoom(hub, activeId).catch(() => {})
+        if (!hub) return
+        const idsToJoin = new Set<string>(
+          activePartnerGroupRef.current
+            ? activePartnerGroupRef.current.orders.slice(0, 10).map((o) => o.id).filter(isGuid)
+            : [],
+        )
+        if (isGuid(currentOrderIdRef.current)) idsToJoin.add(currentOrderIdRef.current)
+        const nextJoined = new Set<string>()
+        for (const id of idsToJoin) {
+          nextJoined.add(id)
+          joinOrderChatRoom(hub, id).catch(() => {})
         }
+        joinedRoomsRef.current = nextJoined
       },
-      onClose: () => setConnectionStatus("disconnected"),
+      onClose: () => {
+        joinedRoomsRef.current.clear()
+        setConnectionStatus("disconnected")
+      },
     })
 
     if (!hub) return
@@ -854,10 +1164,18 @@ export default function Chat() {
       .start()
       .then(() => {
         setConnectionStatus("connected")
-        const activeId = currentOrderIdRef.current
-        if (isGuid(activeId)) {
-          return joinOrderChatRoom(hub, activeId).catch(() => {})
+        const idsToJoin = new Set<string>(
+          activePartnerGroupRef.current
+            ? activePartnerGroupRef.current.orders.slice(0, 10).map((o) => o.id).filter(isGuid)
+            : [],
+        )
+        if (isGuid(currentOrderIdRef.current)) idsToJoin.add(currentOrderIdRef.current)
+        const nextJoined = new Set<string>()
+        for (const id of idsToJoin) {
+          nextJoined.add(id)
+          void joinOrderChatRoom(hub, id).catch(() => {})
         }
+        joinedRoomsRef.current = nextJoined
       })
       .catch(async (err) => {
         setConnectionStatus("disconnected")
@@ -873,32 +1191,78 @@ export default function Chat() {
       })
 
     return () => {
+      joinedRoomsRef.current.clear()
       hub.stop().catch(() => {})
       hubRef.current = null
     }
   }, [role, session?.id, isRecycler, setSearchParams])
 
-  // Tham gia / rời phòng chat khi người dùng đổi đơn
+  // Tham gia / rời phòng chat của toàn bộ các đơn thuộc đối tác đang mở
+  const activeGroupOrderIdsKey = useMemo(() => {
+    const ids = activePartnerGroup
+      ? activePartnerGroup.orders.slice(0, 10).map((o) => o.id).filter(isGuid)
+      : isGuid(currentOrderId)
+        ? [currentOrderId]
+        : []
+    return Array.from(new Set(ids)).join(",")
+  }, [activePartnerGroup, currentOrderId])
+
   useEffect(() => {
     const hub = hubRef.current
-    if (!hub || connectionStatus !== "connected" || !isGuid(currentOrderId)) return
+    if (!hub || connectionStatus !== "connected") return
 
-    joinOrderChatRoom(hub, currentOrderId).catch(() => {})
-    return () => {
-      leaveOrderChatRoom(hub, currentOrderId).catch(() => {})
+    const desired = new Set(activeGroupOrderIdsKey ? activeGroupOrderIdsKey.split(",") : [])
+    const joined = joinedRoomsRef.current
+
+    for (const id of desired) {
+      if (!joined.has(id)) {
+        joined.add(id)
+        joinOrderChatRoom(hub, id).catch(() => {})
+      }
     }
-  }, [currentOrderId, connectionStatus])
+    for (const oldId of Array.from(joined)) {
+      if (!desired.has(oldId)) {
+        joined.delete(oldId)
+        leaveOrderChatRoom(hub, oldId).catch(() => {})
+      }
+    }
+  }, [activeGroupOrderIdsKey, connectionStatus])
 
-  // Đảm bảo có orderId hợp lệ trên PostgreSQL khi bắt đầu từ Chiều A (Chat trước -> Lên đơn)
+  // Đảm bảo luôn có orderId ghi được tin nhắn trên PostgreSQL trong cùng phòng đối tác
   const ensureActiveOrderId = async (): Promise<string> => {
-    if (currentOrderId) return currentOrderId
-    if (!hasPartnerContext) {
-      throw new Error("Vui lòng chọn một cơ sở thu mua từ bản đồ hoặc chọn đơn có sẵn.")
+    const currentOrderMeta = currentOrderId
+      ? availableOrders.find((o) => o.id === currentOrderId)
+      : undefined
+    const isCurrentChatOpen = thread
+      ? thread.orderId === currentOrderId
+        ? thread.isChatOpen
+        : isOrderChatWritable(currentOrderMeta)
+      : isOrderChatWritable(currentOrderMeta)
+
+    if (currentOrderId && isCurrentChatOpen) {
+      return currentOrderId
+    }
+
+    const writableSibling = activePartnerGroup?.orders.find((o) => isOrderChatWritable(o))
+    if (writableSibling) {
+      selectOrderSession(writableSibling.id)
+      return writableSibling.id
+    }
+
+    const targetPartnerId =
+      activePartnerGroup?.partnerId || activePartnerGroup?.recyclerId || partnerIdParam || undefined
+    const targetPartnerName = activePartnerGroup?.partnerName || partnerFromMap || undefined
+
+    if (!targetPartnerId && !targetPartnerName) {
+      throw new Error("Vui lòng chọn một cơ sở thu mua từ bản đồ hoặc chọn cuộc trò chuyện có sẵn.")
+    }
+    if (isRecycler) {
+      throw new Error("Đơn bàn giao hiện đã đóng kênh chat; vui lòng chọn đơn khác đang hoạt động.")
     }
 
     const created = await ensureInquiryOrderForPartner({
-      partnerId: partnerIdParam || undefined,
-      partnerName: partnerFromMap || undefined,
+      partnerId: targetPartnerId,
+      partnerName: targetPartnerName,
     })
 
     const newId = created.id
@@ -908,21 +1272,37 @@ export default function Chat() {
         {
           id: newId,
           displayCode: created.displayCode || formatOrderDisplayCode(newId),
-          partner: created.partnerName || partnerFromMap || "Vựa thu mua EcoLink",
-          partnerId: partnerIdParam || undefined,
-          recyclerId: partnerIdParam || undefined,
+          partner:
+            created.partnerName ||
+            targetPartnerName ||
+            "Vựa thu mua EcoLink",
+          partnerId: targetPartnerId,
+          recyclerId: targetPartnerId,
           slot: "",
           status: "pending",
           rawStatus: "Negotiating",
           isInquiryOnly: true,
-          address: addressFromMap || undefined,
+          address: activePartnerGroup?.address || addressFromMap || undefined,
+          lastMessageAt: new Date().toISOString(),
           unreadCount: 0,
         },
         ...prev,
       ]
     })
 
+    skipNextThreadLoadIdRef.current = newId
+    setCurrentOrderId(newId)
+    setMobileView("chat")
+    setSearchParams(
+      (prev) => {
+        prev.set("orderId", newId)
+        return prev
+      },
+      { replace: true },
+    )
+
     if (hubRef.current && isGuid(newId)) {
+      joinedRoomsRef.current.add(newId)
       await joinOrderChatRoom(hubRef.current, newId).catch(() => {})
     }
 
@@ -944,7 +1324,7 @@ export default function Chat() {
     setChatErr("")
     setSending(true)
     try {
-      const wasDraftless = !currentOrderId
+      const prevOrderId = currentOrderId
       const targetOrderId = await ensureActiveOrderId()
       const created = await sendChatMessage(targetOrderId, {
         messageType: "Text",
@@ -957,7 +1337,7 @@ export default function Chat() {
         senderRole: role === "recycler" ? "Recycler" : "Citizen",
       })
 
-      if (wasDraftless) {
+      if (!prevOrderId || targetOrderId !== prevOrderId) {
         skipNextThreadLoadIdRef.current = targetOrderId
         setCurrentOrderId(targetOrderId)
         setMobileView("chat")
@@ -969,11 +1349,10 @@ export default function Chat() {
           { replace: true },
         )
         const freshThread = await getOrderChatThread(targetOrderId)
-        setThread(freshThread)
+        cacheThread(freshThread)
         markMessagesAsRead(targetOrderId).catch(() => {})
       } else {
-        setThread((prev) => {
-          if (!prev) return prev
+        updateCachedThread(targetOrderId, (prev) => {
           if (prev.messages.items.some((m) => m.id === created.id)) return prev
           return {
             ...prev,
@@ -1018,7 +1397,7 @@ export default function Chat() {
 
     setUploadingImage(true)
     try {
-      const wasDraftless = !currentOrderId
+      const prevOrderId = currentOrderId
       const targetOrderId = await ensureActiveOrderId()
       const uploaded = await uploadChatAttachment(targetOrderId, file)
       const created = await sendChatMessage(targetOrderId, {
@@ -1038,7 +1417,7 @@ export default function Chat() {
         },
       )
 
-      if (wasDraftless) {
+      if (!prevOrderId || targetOrderId !== prevOrderId) {
         skipNextThreadLoadIdRef.current = targetOrderId
         setCurrentOrderId(targetOrderId)
         setMobileView("chat")
@@ -1050,10 +1429,10 @@ export default function Chat() {
           { replace: true },
         )
         const freshThread = await getOrderChatThread(targetOrderId)
-        setThread(freshThread)
+        cacheThread(freshThread)
+        markMessagesAsRead(targetOrderId).catch(() => {})
       } else {
-        setThread((prev) => {
-          if (!prev) return prev
+        updateCachedThread(targetOrderId, (prev) => {
           if (prev.messages.items.some((m) => m.id === created.id)) return prev
           return {
             ...prev,
@@ -1103,7 +1482,7 @@ export default function Chat() {
 
     setSubmittingProposal(true)
     try {
-      const wasDraftless = !currentOrderId
+      const prevOrderId = currentOrderId
       const cleanAddress = proposalAddress.trim() || DEFAULT_CHAT_PICKUP_ADDRESS
       const targetOrderId = await ensureActiveOrderId()
 
@@ -1130,7 +1509,7 @@ export default function Chat() {
         },
       )
 
-      if (wasDraftless) {
+      if (!prevOrderId || targetOrderId !== prevOrderId) {
         skipNextThreadLoadIdRef.current = targetOrderId
         setCurrentOrderId(targetOrderId)
         setMobileView("chat")
@@ -1142,10 +1521,10 @@ export default function Chat() {
           { replace: true },
         )
         const freshThread = await getOrderChatThread(targetOrderId)
-        setThread(freshThread)
+        cacheThread(freshThread)
+        markMessagesAsRead(targetOrderId).catch(() => {})
       } else {
-        setThread((prev) => {
-          if (!prev) return prev
+        updateCachedThread(targetOrderId, (prev) => {
           const items = prev.messages.items.map((m) => {
             if (m.proposal && m.proposal.proposalStatus === "Pending") {
               return {
@@ -1182,21 +1561,31 @@ export default function Chat() {
     }
   }
 
-  // Phản hồi đề xuất: mở hộp thoại xác nhận trong ứng dụng thay vì confirm() trình duyệt
-  const handleRespondProposal = (messageId: string, isAccepted: boolean) => {
-    setPendingConfirm({ kind: "proposal", messageId, isAccepted })
+  // Phản hồi đề xuất: mở hộp thoại xác nhận trong ứng dụng thay vì confirm() trình duyệt (BR-NEG-03, BR-NEG-05)
+  const handleRespondProposal = (
+    targetOrderId: string,
+    messageId: string,
+    isAccepted: boolean,
+  ) => {
+    if (!targetOrderId) return
+    setPendingConfirm({ kind: "proposal", orderId: targetOrderId, messageId, isAccepted })
   }
 
-  const executeRespondProposal = async (messageId: string, isAccepted: boolean) => {
+  const executeRespondProposal = async (
+    targetOrderId: string,
+    messageId: string,
+    isAccepted: boolean,
+  ) => {
+    if (!targetOrderId) return
     setChatErr("")
     try {
-      const result = await respondToProposal(currentOrderId, messageId, {
+      const result = await respondToProposal(targetOrderId, messageId, {
         isAccepted,
         responseNote: isAccepted ? "Đồng ý chốt điều khoản này." : "Đã từ chối đề xuất.",
       })
 
       touchOrderPreview(
-        currentOrderId,
+        targetOrderId,
         isAccepted ? "Đã chốt điều khoản thu gom" : "Đã từ chối bản đề xuất",
         result.acceptedAt || new Date().toISOString(),
         0,
@@ -1207,8 +1596,7 @@ export default function Chat() {
         },
       )
 
-      setThread((prev) => {
-        if (!prev) return prev
+      updateCachedThread(targetOrderId, (prev) => {
         const updated = prev.messages.items.map((m) => {
           if (m.id === messageId && m.proposal) {
             return {
@@ -1244,16 +1632,18 @@ export default function Chat() {
   }
 
   // Recycler chấp nhận trực tiếp điều khoản ban đầu (R-05 / BR-NEG-05)
-  const handleAcceptInitialTerms = () => {
-    setPendingConfirm({ kind: "initial" })
+  const handleAcceptInitialTerms = (targetOrderId: string = currentOrderId) => {
+    if (!targetOrderId) return
+    setPendingConfirm({ kind: "initial", orderId: targetOrderId })
   }
 
-  const executeAcceptInitialTerms = async () => {
+  const executeAcceptInitialTerms = async (targetOrderId: string) => {
+    if (!targetOrderId) return
     setChatErr("")
     try {
-      const result = await acceptOrderInitialTerms(currentOrderId)
+      const result = await acceptOrderInitialTerms(targetOrderId)
       touchOrderPreview(
-        currentOrderId,
+        targetOrderId,
         "Đã xác nhận lịch hẹn ban đầu",
         result.acceptedAt || new Date().toISOString(),
         0,
@@ -1263,8 +1653,7 @@ export default function Chat() {
           status: "accepted",
         },
       )
-      setThread((prev) => {
-        if (!prev) return prev
+      updateCachedThread(targetOrderId, (prev) => {
         const updated = [...prev.messages.items]
         if (result.systemMessage) {
           updated.push(result.systemMessage)
@@ -1298,18 +1687,19 @@ export default function Chat() {
   const partnerDisplayName = !currentOrderId
     ? isRecycler
       ? "Chọn đoạn chat"
-      : partnerFromMap || "Chọn cơ sở để trò chuyện"
+      : activePartnerGroup?.partnerName || partnerFromMap || "Chọn cơ sở để trò chuyện"
     : isRecycler
-      ? thread?.citizenName || matchedOrderMeta?.partner || "Người dân EcoLink"
-      : thread?.facilityName || matchedOrderMeta?.partner || partnerFromMap || "Vựa phế liệu EcoGreen"
+      ? thread?.citizenName || matchedOrderMeta?.partner || activePartnerGroup?.partnerName || "Người dân EcoLink"
+      : thread?.facilityName || matchedOrderMeta?.partner || activePartnerGroup?.partnerName || partnerFromMap || "Vựa phế liệu EcoGreen"
   const partnerAddress = isInquiryOrder
-    ? addressFromMap || matchedOrderMeta?.address || DEFAULT_CHAT_PICKUP_ADDRESS
+    ? addressFromMap || matchedOrderMeta?.address || activePartnerGroup?.address || DEFAULT_CHAT_PICKUP_ADDRESS
     : thread?.pickupAddress ||
       matchedOrderMeta?.address ||
+      activePartnerGroup?.address ||
       addressFromMap ||
       (currentOrderId ? ADDRESS : "Chưa chọn điểm hẹn")
   const orderDisplayCode = !currentOrderId
-    ? hasPartnerContext
+    ? hasPartnerContext || activePartnerGroup
       ? "Hỏi giá · Chưa lên đơn"
       : "Chưa chọn phiên chat"
     : isInquiryOrder
@@ -1317,10 +1707,12 @@ export default function Chat() {
       : formatOrderDisplayCode(currentOrderId)
   const handleHandoverCreated = (created: HandoverCreatedPayload) => {
     setHandoverModalOpen(false)
+    setHandoverLockPartner(false)
     const item: ChatSessionItem = {
       id: created.id,
       displayCode: created.displayCode || formatOrderDisplayCode(created.id),
-      partner: created.partnerName || partnerFromMap || "Cơ sở thu mua",
+      citizenUserId: session?.id,
+      partner: created.partnerName || activePartnerGroup?.partnerName || partnerFromMap || "Cơ sở thu mua",
       partnerId: created.partnerId,
       recyclerId: created.partnerId,
       slot: `${created.dateVi} · ${created.slot}`,
@@ -1329,6 +1721,7 @@ export default function Chat() {
       isInquiryOnly: false,
       address: created.address,
       categoryCode: created.categoryCode,
+      lines: created.lines?.map((l) => ({ wasteId: l.wasteId, kg: l.kg })),
       weightKg: created.weightKg,
       pricePerKg: created.unitPricePerKg,
       lastMessagePreview: `Yêu cầu mới · ${created.weightKg} kg (${created.dateVi} ${created.slot})`,
@@ -1337,18 +1730,25 @@ export default function Chat() {
     }
     setAvailableOrders((prev) => [item, ...prev.filter((o) => o.id !== item.id)])
     selectOrderSession(created.id)
+    void getOrderChatThread(created.id).then(cacheThread).catch(() => {})
   }
 
   // Tính tiền ước tính
-  const activePrice = thread?.agreedPricePerKg || thread?.initialPricePerKg || 7000
-  const activeWeight = thread?.estimatedWeightKg || 10
+  const activePrice = thread?.agreedPricePerKg || thread?.initialPricePerKg || matchedOrderMeta?.pricePerKg || 7000
+  const activeWeight = thread?.estimatedWeightKg || matchedOrderMeta?.weightKg || 10
   const estimatedTotal = activePrice * activeWeight
-  const statusLower = (thread?.orderStatus ?? "").toLowerCase()
+  const statusLower = (thread?.orderStatus ?? matchedOrderMeta?.rawStatus ?? "").toLowerCase()
   const nextStepAction: { to?: string; action?: () => void; label: string } = (() => {
     if (!currentOrderId) {
       return isRecycler
         ? { to: "/recycler/requests", label: "Xem đơn thu gom" }
-        : { action: () => setHandoverModalOpen(true), label: "Tạo yêu cầu bàn giao" }
+        : {
+            action: () => {
+              setHandoverLockPartner(Boolean(activePartnerGroup || hasPartnerContext))
+              setHandoverModalOpen(true)
+            },
+            label: "Tạo yêu cầu bàn giao",
+          }
     }
     if (statusLower === "accepted" || statusLower === "scheduled") {
       return isRecycler
@@ -1382,48 +1782,481 @@ export default function Chat() {
     }
     return isRecycler
       ? { to: "/recycler/requests", label: "Xem đơn thu gom" }
-      : { action: () => setHandoverModalOpen(true), label: "Tạo yêu cầu mới" }
+      : {
+          action: () => {
+            setHandoverLockPartner(Boolean(activePartnerGroup || hasPartnerContext))
+            setHandoverModalOpen(true)
+          },
+          label: "Tạo thêm đơn mới",
+        }
   })()
 
-  // Bộ lọc & thống kê cho danh sách Messenger bên trái
+  // Bộ lọc & thống kê cho danh sách Messenger bên trái (1 phòng chat mỗi đối tác)
   const totalUnreadAll = useMemo(
-    () => availableOrders.reduce((sum, o) => sum + (o.unreadCount || 0), 0),
-    [availableOrders],
+    () => partnerGroups.reduce((sum, g) => sum + g.totalUnreadCount, 0),
+    [partnerGroups],
   )
   const otherUnreadCount = useMemo(
     () =>
-      availableOrders
-        .filter((o) => o.id !== currentOrderId)
-        .reduce((sum, o) => sum + (o.unreadCount || 0), 0),
-    [availableOrders, currentOrderId],
+      partnerGroups
+        .filter((g) => g.groupKey !== activePartnerGroup?.groupKey)
+        .reduce((sum, g) => sum + g.totalUnreadCount, 0),
+    [partnerGroups, activePartnerGroup?.groupKey],
   )
-  const filteredOrders = useMemo(() => {
+  const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return availableOrders.filter((o) => {
-      const meta = orderStatusMeta(o)
-      if (listFilter === "unread" && (o.unreadCount || 0) <= 0) return false
-      if (listFilter === "active" && meta.isClosed) return false
-      if (listFilter === "closed" && !meta.isClosed) return false
+    return partnerGroups.filter((g) => {
+      if (listFilter === "unread" && g.totalUnreadCount <= 0) return false
+      if (listFilter === "active" && !g.orders.some((o) => !orderStatusMeta(o).isClosed)) {
+        return false
+      }
+      if (listFilter === "closed" && !g.orders.every((o) => orderStatusMeta(o).isClosed)) {
+        return false
+      }
       if (!q) return true
-      return `${o.partner} ${o.displayCode} ${o.address ?? ""} ${o.lastMessagePreview ?? ""}`
-        .toLowerCase()
-        .includes(q)
+      if (`${g.partnerName} ${g.address ?? ""}`.toLowerCase().includes(q)) return true
+      return g.orders.some((o) =>
+        `${o.displayCode} ${o.address ?? ""} ${o.lastMessagePreview ?? ""}`
+          .toLowerCase()
+          .includes(q),
+      )
     })
-  }, [availableOrders, searchQuery, listFilter])
+  }, [partnerGroups, searchQuery, listFilter])
 
   // Tập ảnh đã chia sẻ trong luồng chat cho Drawer Info bên phải
-  const sharedImages = useMemo(
-    () =>
-      (thread?.messages.items || []).filter(
-        (m) => Boolean(m.attachmentUrl) && m.messageType === "Image",
-      ),
-    [thread?.messages.items],
-  )
+  const sharedImages = useMemo(() => {
+    const sourceMessages =
+      timelineMode === "merged" && activePartnerGroup
+        ? [...activePartnerGroup.orders]
+            .reverse()
+            .flatMap((o) => groupThreadsMap[o.id]?.messages.items ?? [])
+        : (thread?.messages.items ?? [])
+    const seen = new Set<string>()
+    return sourceMessages.filter((m) => {
+      if (!m.attachmentUrl || m.messageType !== "Image") return false
+      if (seen.has(m.id)) return false
+      seen.add(m.id)
+      return true
+    })
+  }, [timelineMode, activePartnerGroup, groupThreadsMap, thread?.messages.items])
 
   const openProposalModal = () => {
     setProposalErr("")
     syncProposalScheduleFromRaw(thread?.proposedTimeSlot, thread?.scheduledAt)
     setIsProposalModalOpen(true)
+  }
+
+  const openInRoomHandoverModal = () => {
+    setHandoverLockPartner(Boolean(activePartnerGroup || hasPartnerContext))
+    setHandoverModalOpen(true)
+  }
+
+  const modalInitialPartnerId = handoverLockPartner
+    ? activePartnerGroup?.partnerId || activePartnerGroup?.recyclerId || partnerIdParam || ""
+    : partnerIdParam || activePartnerGroup?.recyclerId || matchedOrderMeta?.recyclerId || ""
+  const modalInitialPartnerName = handoverLockPartner
+    ? activePartnerGroup?.partnerName || partnerFromMap || ""
+    : partnerFromMap || activePartnerGroup?.partnerName || matchedOrderMeta?.partner || ""
+
+  const renderOrderSummaryCard = (
+    orderMeta: ChatSessionItem | undefined,
+    orderThread: OrderChatThreadDto | null | undefined,
+    inMergedTimeline = false,
+  ) => {
+    const oId = orderThread?.orderId || orderMeta?.id || ""
+    if (!oId) return null
+    const inquiry = Boolean(orderThread ? orderThread.isInquiryOnly : orderMeta?.isInquiryOnly)
+    const displayCode = orderMeta?.displayCode || formatOrderDisplayCode(oId)
+    const stMeta = orderStatusMeta({
+      isInquiryOnly: inquiry,
+      rawStatus: orderThread?.orderStatus || orderMeta?.rawStatus,
+      status: orderMeta?.status,
+    })
+    const linesText =
+      orderMeta?.lines && orderMeta.lines.length > 0
+        ? orderMeta.lines.map((l) => `${wasteLineLabel(l.wasteId)} (${l.kg} kg)`).join(", ")
+        : categoryLabel(orderThread?.categoryCode || orderMeta?.categoryCode)
+    const unitPrice =
+      orderThread?.agreedPricePerKg || orderThread?.initialPricePerKg || orderMeta?.pricePerKg || 0
+    const weight = orderThread?.estimatedWeightKg || orderMeta?.weightKg || 0
+    const slotText =
+      orderThread?.confirmedTimeSlot || orderThread?.proposedTimeSlot || orderMeta?.slot || ""
+    const addrText = orderThread?.pickupAddress || orderMeta?.address || ""
+    const rawSt = (orderThread?.orderStatus || orderMeta?.rawStatus || "").toLowerCase()
+    const isFocused = oId === currentOrderId && timelineMode === "single"
+
+    return (
+      <div
+        key={`card-${oId}`}
+        className={`rounded-2xl border p-3.5 shadow-2xs transition-colors ${
+          isFocused
+            ? "border-brand/30 bg-white"
+            : "border-line bg-white/95"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft pb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand-deep">
+              <Package className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-xs font-bold text-ink">
+                  {inquiry ? "Phiên hỏi giá" : displayCode}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${stMeta.badgeCls}`}
+                >
+                  {stMeta.label}
+                </span>
+              </div>
+              {slotText && !inquiry && (
+                <p className="text-[11px] text-muted">Lịch hẹn: {slotText}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {inMergedTimeline && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTimelineMode("single")
+                  selectOrderSession(oId)
+                }}
+                className="rounded-full border border-brand/25 bg-brand/8 px-2.5 py-1 text-[11px] font-semibold text-brand-deep hover:bg-brand/15"
+              >
+                Tập trung đơn này
+              </button>
+            )}
+            {isRecycler && rawSt === "pending" && !orderThread?.isProposalLocked && (
+              <button
+                type="button"
+                onClick={() => handleAcceptInitialTerms(oId)}
+                className="btn-primary min-h-8 px-2.5 text-[11px] font-semibold"
+              >
+                Chốt lịch ban đầu
+              </button>
+            )}
+            {(rawSt === "accepted" || rawSt === "scheduled") && isRecycler && (
+              <Link
+                to={`/recycler/receipt?orderId=${encodeURIComponent(oId)}`}
+                className="btn-outline min-h-8 px-2.5 text-[11px] font-semibold"
+              >
+                Cân &amp; Lập biên nhận
+              </Link>
+            )}
+            {(rawSt === "awaitingconfirmation" || rawSt === "collected" || rawSt === "completed") && (
+              <Link
+                to={
+                  isRecycler
+                    ? `/recycler/receipt?orderId=${encodeURIComponent(oId)}`
+                    : `/user/receipt?orderId=${encodeURIComponent(oId)}`
+                }
+                className="btn-outline min-h-8 px-2.5 text-[11px] font-semibold"
+              >
+                {isRecycler ? "Xem biên nhận" : "Biên nhận"}
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {!inquiry && (
+          <div className="mt-2.5 grid gap-1.5 text-xs text-body sm:grid-cols-2">
+            <p className="sm:col-span-2">
+              <span className="text-muted">Phế liệu: </span>
+              <strong className="font-semibold text-ink">{linesText}</strong>
+            </p>
+            {weight > 0 && (
+              <p>
+                <span className="text-muted">Ước tính: </span>
+                <strong className="font-semibold text-ink tabular-nums">{weight} kg</strong>
+                {unitPrice > 0 && (
+                  <span className="text-brand-deep font-semibold tabular-nums">
+                    {" "}
+                    · {unitPrice.toLocaleString("vi-VN")} đ/kg
+                  </span>
+                )}
+              </p>
+            )}
+            {addrText && (
+              <p className="truncate">
+                <span className="text-muted">Điểm hẹn: </span>
+                <span className="text-ink">{addrText}</span>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderMessageBubble = (
+    m: NonNullable<OrderChatThreadDto["messages"]["items"]>[number],
+    idx: number,
+    arr: NonNullable<OrderChatThreadDto["messages"]["items"]>,
+  ) => {
+    const prevMsg = idx > 0 ? arr[idx - 1] : null
+    const showDateDivider =
+      !prevMsg || toDayKey(new Date(prevMsg.sentAt)) !== toDayKey(new Date(m.sentAt))
+
+    const isMe =
+      Boolean(session?.id && m.senderUserId === session.id) ||
+      (role === "user" && m.senderRole === "Citizen") ||
+      (role === "recycler" && m.senderRole === "Recycler")
+
+    return (
+      <div key={m.id} className="flex flex-col gap-1.5">
+        {showDateDivider && (
+          <div className="my-1 flex justify-center">
+            <span className="rounded-full bg-surface-2 px-3 py-0.5 text-[10px] font-semibold text-muted">
+              {formatDayDivider(m.sentAt)}
+            </span>
+          </div>
+        )}
+
+        {m.messageType === "System" ? (
+          <div className="my-1 flex justify-center">
+            <div className="max-w-[90%] rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-center text-[13px] leading-5 font-medium text-emerald-800">
+              {m.messageContent}
+            </div>
+          </div>
+        ) : m.messageType === "Proposal" && m.proposal ? (
+          (() => {
+            const p = m.proposal
+            const isPending = p.proposalStatus === "Pending"
+            const isSuperseded = p.proposalStatus === "Superseded"
+            const isAccepted = p.proposalStatus === "Accepted"
+            const isRejected = p.proposalStatus === "Rejected"
+            const proposalOrderThread =
+              m.orderId === currentOrderId ? thread : groupThreadsMap[m.orderId]
+
+            return (
+              <div className={`flex items-end gap-2 ${isMe ? "justify-end" : "justify-start"} my-1`}>
+                {!isMe && (
+                  <div
+                    className={`hidden sm:flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${avatarToneClass(
+                      partnerDisplayName,
+                    )}`}
+                  >
+                    {getInitials(partnerDisplayName)}
+                  </div>
+                )}
+                <div className={`flex flex-col ${isMe ? "items-end" : "items-start"} max-w-full`}>
+                  <div
+                    className={`w-full max-w-[min(100%,400px)] rounded-2xl border p-3.5 sm:p-4 transition-all ${
+                      isSuperseded
+                        ? "border-line bg-surface-2/60 text-muted opacity-65"
+                        : isAccepted
+                          ? "border-emerald-300 bg-emerald-50/80 shadow-xs"
+                          : isPending
+                            ? "border-amber-300 bg-amber-50/90 shadow-sm ring-1 ring-amber-200"
+                            : "border-red-200 bg-red-50/70"
+                    }`}
+                  >
+                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
+                      <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
+                        Bản đề xuất ·{" "}
+                        <span className="font-mono text-xs text-brand-deep">
+                          {formatOrderDisplayCode(m.orderId)}
+                        </span>
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          isAccepted
+                            ? "bg-emerald-100 text-emerald-800"
+                            : isSuperseded
+                              ? "bg-gray-200 text-gray-600"
+                              : isPending
+                                ? "bg-amber-200 text-amber-900"
+                                : "bg-red-100 text-red-800"
+                        }`}
+                      >
+                        {isAccepted
+                          ? "Đã chấp thuận"
+                          : isSuperseded
+                            ? "Đã thay thế"
+                            : isPending
+                              ? "Đang chờ"
+                              : isRejected
+                                ? "Đã từ chối"
+                                : "Đã đóng"}
+                      </span>
+                    </div>
+
+                    <div className="mb-2.5 grid grid-cols-2 gap-2 text-sm text-body">
+                      <div className="rounded-lg border border-line-soft bg-white/85 p-2">
+                        <span className="block text-xs text-muted">Đơn giá đề xuất</span>
+                        <span className="text-sm font-bold text-brand-deep tabular-nums">
+                          {p.proposedPricePerKg.toLocaleString("vi-VN")} đ/kg
+                        </span>
+                      </div>
+                      <div className="rounded-lg border border-line-soft bg-white/85 p-2">
+                        <span className="block text-xs text-muted">Khối lượng</span>
+                        <span className="text-sm font-bold text-ink tabular-nums">
+                          {p.proposedWeightKg} kg
+                        </span>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between gap-2 rounded-lg border border-brand/25 bg-brand/8 px-3 py-2">
+                        <span className="text-xs font-semibold text-brand-deep">
+                          Tổng giá ước tính
+                        </span>
+                        <span className="text-sm font-bold text-brand-deep tabular-nums">
+                          {Math.round(
+                            (p.proposedPricePerKg || 0) * (p.proposedWeightKg || 0),
+                          ).toLocaleString("vi-VN")}{" "}
+                          đ
+                        </span>
+                      </div>
+                      <div className="col-span-2 rounded-lg border border-line-soft bg-white/85 p-2">
+                        <span className="block text-xs text-muted">Khung giờ thu gom</span>
+                        <span className="font-bold text-ink">{p.proposedTimeSlot}</span>
+                      </div>
+                      {(p.categoryCode || p.pickupAddress) && (
+                        <div className="col-span-2 space-y-1 rounded-lg border border-line-soft bg-white/85 p-2">
+                          {p.categoryCode && (
+                            <p>
+                              <span className="text-muted">Loại phế liệu: </span>
+                              <b className="text-ink">{categoryLabel(p.categoryCode)}</b>
+                            </p>
+                          )}
+                          {p.pickupAddress && (
+                            <p>
+                              <span className="text-muted">Điểm hẹn: </span>
+                              <b className="text-ink">{p.pickupAddress}</b>
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {p.note && (
+                      <p className="mb-2.5 rounded-lg bg-white/70 p-2 text-sm leading-6 italic text-body">
+                        &ldquo;{p.note}&rdquo;
+                      </p>
+                    )}
+
+                    {isPending && (
+                      <div className="border-t border-line/60 pt-2">
+                        {!isMe ? (
+                          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRespondProposal(m.orderId, m.id, true)}
+                              className="btn-primary col-span-2 min-h-10 px-3 text-[13px] font-semibold sm:min-h-9 sm:flex-1"
+                            >
+                              Chấp nhận
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (m.orderId !== currentOrderId) {
+                                  selectOrderSession(m.orderId)
+                                }
+                                setProposalErr("")
+                                setProposalPrice(p.proposedPricePerKg)
+                                setProposalWeight(p.proposedWeightKg)
+                                syncProposalScheduleFromRaw(
+                                  p.proposedTimeSlot,
+                                  proposalOrderThread?.scheduledAt,
+                                )
+                                if (p.categoryCode) setProposalCategory(p.categoryCode)
+                                if (p.pickupAddress) setProposalAddress(p.pickupAddress)
+                                setIsProposalModalOpen(true)
+                              }}
+                              className="btn-outline min-h-10 px-3 text-[13px] font-semibold text-ink sm:min-h-9"
+                            >
+                              Đề xuất lại
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRespondProposal(m.orderId, m.id, false)}
+                              className="btn-ghost min-h-10 px-3 text-[13px] font-semibold text-red-600 sm:min-h-9"
+                            >
+                              Từ chối
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-center text-xs font-medium text-amber-800">
+                            Đang chờ {partnerDisplayName} phản hồi (BR-NEG-03)
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <span className="mt-1 px-1 text-[10px] text-muted">
+                    {m.senderName} ·{" "}
+                    {new Date(m.sentAt).toLocaleTimeString("vi-VN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+              </div>
+            )
+          })()
+        ) : (
+          <div className={`flex items-end gap-2 ${isMe ? "justify-end" : "justify-start"}`}>
+            {!isMe && (
+              <div
+                className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${avatarToneClass(
+                  partnerDisplayName,
+                )}`}
+              >
+                {getInitials(partnerDisplayName)}
+              </div>
+            )}
+            <div
+              className={`flex flex-col ${isMe ? "items-end" : "items-start"} max-w-[82%] sm:max-w-[72%]`}
+            >
+              <div
+                className={`rounded-2xl px-3.5 py-2 shadow-2xs ${
+                  isMe
+                    ? "rounded-br-xs bg-brand text-white"
+                    : "rounded-bl-xs border border-line bg-white text-ink"
+                }`}
+              >
+                {m.attachmentUrl && (
+                  <div className="mb-1.5 overflow-hidden rounded-xl">
+                    <img
+                      src={m.attachmentUrl}
+                      alt="Ảnh đính kèm"
+                      onClick={() => setPreviewImageUrl(m.attachmentUrl || null)}
+                      className="max-h-[220px] w-full cursor-pointer object-cover transition-opacity hover:opacity-90"
+                    />
+                  </div>
+                )}
+                {m.messageContent && (
+                  <p className="whitespace-pre-wrap text-[15px] leading-6 break-words">
+                    {m.messageContent}
+                  </p>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1 px-1 text-[10px] text-muted">
+                <span>
+                  {new Date(m.sentAt).toLocaleTimeString("vi-VN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                {isMe &&
+                  (m.isRead ? (
+                    <span className="inline-flex items-center gap-0.5 text-brand">
+                      <CheckCheck className="size-3" />
+                      Đã xem
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-0.5">
+                      <Check className="size-3" />
+                      Đã gửi
+                    </span>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -1492,7 +2325,10 @@ export default function Chat() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => setHandoverModalOpen(true)}
+                  onClick={() => {
+                    setHandoverLockPartner(false)
+                    setHandoverModalOpen(true)
+                  }}
                   className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[13px] font-semibold text-white shadow-2xs transition-colors hover:bg-brand-deep sm:min-h-9"
                   title="Tạo yêu cầu bàn giao mới"
                 >
@@ -1558,9 +2394,9 @@ export default function Chat() {
               </div>
             </div>
 
-          {/* Danh sách thẻ cuộc trò chuyện */}
+          {/* Danh sách thẻ cuộc trò chuyện (1 phòng duy nhất mỗi đối tác) */}
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {hasPartnerContext && !currentOrderId && (
+            {hasPartnerContext && !activePartnerGroup && !currentOrderId && (
               <button
                 type="button"
                 onClick={() => setMobileView("chat")}
@@ -1605,22 +2441,22 @@ export default function Chat() {
                   </div>
                 ))}
               </div>
-            ) : filteredOrders.length === 0 ? (
+            ) : filteredGroups.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
                 <MessageSquare className="size-8 text-muted/60" />
                 <p className="text-sm font-semibold text-ink">
-                  {availableOrders.length === 0
+                  {partnerGroups.length === 0
                     ? "Chưa có cuộc trò chuyện nào"
                     : "Không tìm thấy đoạn chat phù hợp"}
                 </p>
                 <p className="text-sm leading-6 text-muted">
-                  {availableOrders.length === 0
+                  {partnerGroups.length === 0
                     ? isRecycler
                       ? "Đơn và tin nhắn từ Người dân sẽ hiển thị tại đây."
                       : "Chọn cơ sở trên bản đồ hoặc tạo yêu cầu bàn giao để nhắn tin trực tiếp."
                     : "Thử xóa từ khóa tìm kiếm hoặc chọn bộ lọc Tất cả."}
                 </p>
-                {availableOrders.length === 0 && (
+                {partnerGroups.length === 0 && (
                   <Link
                     to={isRecycler ? "/recycler/requests" : "/map"}
                     className="btn-outline mt-1 min-h-10 px-3.5 text-[13px] font-semibold sm:min-h-9"
@@ -1630,42 +2466,64 @@ export default function Chat() {
                 )}
               </div>
             ) : (
-              filteredOrders.map((o) => {
-                const isSelected = o.id === currentOrderId
-                const meta = orderStatusMeta(o)
-                const unread = o.unreadCount || 0
+              filteredGroups.map((g) => {
+                const isGroupSelected = activePartnerGroup?.groupKey === g.groupKey
+                const focusedOrder =
+                  (isGroupSelected && g.orders.find((o) => o.id === currentOrderId)) ||
+                  g.primaryOrder
+                const meta = orderStatusMeta(focusedOrder)
+                const anyOpen = g.orders.some((o) => !orderStatusMeta(o).isClosed)
+                const unread = g.totalUnreadCount
+                const latest = g.latestOrder
                 const minePrefix =
-                  Boolean(session?.id && o.lastMessageSenderId === session.id) ||
-                  (!isRecycler && o.lastMessageSenderRole === "Citizen") ||
-                  (isRecycler && o.lastMessageSenderRole === "Recycler")
-                const fallbackPreview = o.categoryCode
-                  ? `${categoryLabel(o.categoryCode)}${o.weightKg ? ` · ${o.weightKg} kg` : ""}`
-                  : o.slot
-                    ? `Khung giờ ${o.slot}`
+                  Boolean(session?.id && latest.lastMessageSenderId === session.id) ||
+                  (!isRecycler && latest.lastMessageSenderRole === "Citizen") ||
+                  (isRecycler && latest.lastMessageSenderRole === "Recycler")
+                const fallbackPreview = latest.categoryCode
+                  ? `${categoryLabel(latest.categoryCode)}${latest.weightKg ? ` · ${latest.weightKg} kg` : ""}`
+                  : latest.slot
+                    ? `Khung giờ ${latest.slot}`
                     : "Nhấn để xem chi tiết trao đổi"
-                const snippet = o.lastMessagePreview
-                  ? `${minePrefix ? "Bạn: " : ""}${o.lastMessagePreview}`
+                const rawSnippet = latest.lastMessagePreview
+                  ? `${minePrefix ? "Bạn: " : ""}${latest.lastMessagePreview}`
                   : fallbackPreview
+                const snippet =
+                  g.orders.length > 1 && !latest.isInquiryOnly
+                    ? `${latest.displayCode}: ${rawSnippet}`
+                    : rawSnippet
+
+                const qLower = searchQuery.trim().toLowerCase()
+                const handleSelectGroup = () => {
+                  const queryMatchedOrder = qLower
+                    ? g.orders.find((o) => o.displayCode.toLowerCase().includes(qLower))
+                    : undefined
+                  const targetOrder =
+                    queryMatchedOrder ||
+                    (isGroupSelected ? focusedOrder : g.primaryOrder)
+                  selectOrderSession(targetOrder.id)
+                }
 
                 return (
                   <button
-                    key={o.id}
+                    key={g.groupKey}
                     type="button"
-                    onClick={() => selectOrderSession(o.id)}
+                    onClick={handleSelectGroup}
                     className={`group flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
-                      isSelected
+                      isGroupSelected
                         ? "border-brand/25 bg-brand/10"
                         : "border-transparent hover:bg-surface-2"
                     }`}
                   >
                     <div
                       className={`relative flex size-11 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${avatarToneClass(
-                        o.partner,
+                        g.partnerName,
                       )}`}
                     >
-                      {getInitials(o.partner)}
+                      {getInitials(g.partnerName)}
                       <span
-                        className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-white ${meta.dotCls}`}
+                        className={`absolute bottom-0 right-0 size-3 rounded-full border-2 border-white ${
+                          anyOpen ? "bg-emerald-500" : meta.dotCls
+                        }`}
                       />
                     </div>
 
@@ -1673,28 +2531,35 @@ export default function Chat() {
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`truncate text-sm ${
-                            unread > 0 || isSelected
+                            unread > 0 || isGroupSelected
                               ? "font-bold text-ink"
                               : "font-semibold text-ink"
                           }`}
                         >
-                          {o.partner}
+                          {g.partnerName}
                         </span>
                         <span
                           className={`shrink-0 text-[10px] tabular-nums ${
                             unread > 0 ? "font-bold text-brand" : "text-muted"
                           }`}
                         >
-                          {formatShortChatTime(o.lastMessageAt)}
+                          {formatShortChatTime(g.lastActivityAt)}
                         </span>
                       </div>
 
-                      <div className="mt-0.5 flex items-center gap-1.5">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1">
                         <span
                           className={`inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.badgeCls}`}
                         >
-                          {o.isInquiryOnly ? meta.label : `${o.displayCode} · ${meta.label}`}
+                          {focusedOrder.isInquiryOnly
+                            ? meta.label
+                            : `${focusedOrder.displayCode} · ${meta.label}`}
                         </span>
+                        {g.orders.length > 1 && (
+                          <span className="inline-flex shrink-0 items-center rounded-full border border-brand/25 bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand-deep tabular-nums">
+                            {g.orders.length} đơn
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-1 flex items-center justify-between gap-2">
@@ -1765,6 +2630,11 @@ export default function Chat() {
                       {orderDisplayCode}
                     </span>
                   )}
+                  {activePartnerGroup && activePartnerGroup.orders.length > 1 && (
+                    <span className="hidden md:inline-flex shrink-0 rounded-full border border-brand/25 bg-brand/8 px-2 py-0.5 text-[11px] font-semibold text-brand-deep tabular-nums">
+                      {activePartnerGroup.orders.length} đơn
+                    </span>
+                  )}
                 </div>
                 <p className="truncate text-xs text-muted">
                   {partnerTyping ? (
@@ -1788,7 +2658,7 @@ export default function Chat() {
                 !thread.isProposalLocked && (
                   <button
                     type="button"
-                    onClick={handleAcceptInitialTerms}
+                    onClick={() => handleAcceptInitialTerms(currentOrderId)}
                     className="btn-primary hidden sm:inline-flex min-h-9 px-3 text-[13px] font-semibold"
                   >
                     Chốt lịch ban đầu
@@ -1831,8 +2701,80 @@ export default function Chat() {
             </div>
           </header>
 
+          {/* Thanh chuyển đổi đa đơn & tạo đơn mới ngay trong phòng chat */}
+          {activePartnerGroup && activePartnerGroup.orders.length > 0 && (
+            <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-surface-2/75 px-3 sm:px-4 py-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                {activePartnerGroup.orders.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTimelineMode((prev) => (prev === "merged" ? "single" : "merged"))
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      timelineMode === "merged"
+                        ? "border-brand bg-brand text-white shadow-2xs"
+                        : "border-line bg-white text-body hover:border-brand/35 hover:text-ink"
+                    }`}
+                    title="Xem gộp toàn bộ tin nhắn và đơn giao dịch với đối tác này"
+                  >
+                    <Layers className="size-3.5 shrink-0" />
+                    <span>Gộp tất cả ({activePartnerGroup.orders.length})</span>
+                  </button>
+                )}
+
+                {activePartnerGroup.orders.map((o) => {
+                  const meta = orderStatusMeta(o)
+                  const isActivePill = timelineMode === "single" && o.id === currentOrderId
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      onClick={() => {
+                        setTimelineMode("single")
+                        selectOrderSession(o.id)
+                      }}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        isActivePill
+                          ? "border-brand bg-brand/12 text-brand-deep ring-1 ring-brand/25"
+                          : "border-line bg-white text-body hover:border-sage-line hover:text-ink"
+                      }`}
+                    >
+                      <span className={`size-2 shrink-0 rounded-full ${meta.dotCls}`} />
+                      <span className="font-mono">
+                        {o.isInquiryOnly ? "Hỏi giá" : o.displayCode}
+                      </span>
+                      <span className="text-[11px] font-medium text-muted">
+                        · {meta.label}
+                        {!o.isInquiryOnly && o.weightKg ? ` (${o.weightKg} kg)` : ""}
+                      </span>
+                      {(o.unreadCount || 0) > 0 && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-white tabular-nums">
+                          {o.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {!isRecycler && (
+                <button
+                  type="button"
+                  onClick={openInRoomHandoverModal}
+                  className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-white px-2.5 py-1 text-xs font-semibold text-brand-deep shadow-2xs transition-colors hover:bg-brand/10"
+                  title="Tạo thêm đơn bàn giao mới ngay với đối tác này"
+                >
+                  <Plus className="size-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Thêm đơn mới</span>
+                  <span className="sm:hidden">Thêm đơn</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Dải tóm tắt đơn & thao tác nhanh cho Recycler trên cả Mobile và Web */}
-          {isRecycler && currentOrderId && !isInquiryOrder && thread && (
+          {isRecycler && timelineMode === "single" && currentOrderId && !isInquiryOrder && thread && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-surface-2/65 px-3 py-2 text-xs sm:px-4">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-body">
                 <span className="font-semibold text-ink">
@@ -1851,7 +2793,7 @@ export default function Chat() {
                 {thread.orderStatus === "Pending" && !thread.isProposalLocked && (
                   <button
                     type="button"
-                    onClick={handleAcceptInitialTerms}
+                    onClick={() => handleAcceptInitialTerms(currentOrderId)}
                     className="btn-primary inline-flex min-h-8 items-center rounded-full px-3 text-xs font-semibold sm:hidden"
                   >
                     Chốt lịch
@@ -1883,7 +2825,7 @@ export default function Chat() {
             ref={messagesContainerRef}
             className="flex flex-1 flex-col gap-2.5 overflow-y-auto bg-page/60 px-3 sm:px-5 py-4"
           >
-            {loading ? (
+            {loading && timelineMode === "single" ? (
               <div className="flex h-full items-center justify-center text-sm text-muted">
                 Đang tải lịch sử thương lượng...
               </div>
@@ -1926,7 +2868,7 @@ export default function Chat() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setHandoverModalOpen(true)}
+                      onClick={openInRoomHandoverModal}
                       className="btn-ghost min-h-10 px-4 text-sm font-medium text-muted hover:text-ink"
                     >
                       Đặt lịch kèm ghim bản đồ
@@ -1954,7 +2896,10 @@ export default function Chat() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setHandoverModalOpen(true)}
+                      onClick={() => {
+                        setHandoverLockPartner(false)
+                        setHandoverModalOpen(true)
+                      }}
                       className="btn-primary min-h-10 px-5 text-sm font-semibold"
                     >
                       Tạo yêu cầu bàn giao mới
@@ -1962,7 +2907,7 @@ export default function Chat() {
                   )}
                 </div>
               )
-            ) : errorMsg ? (
+            ) : errorMsg && timelineMode === "single" ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
                 {errorMsg}
               </div>
@@ -1972,284 +2917,46 @@ export default function Chat() {
                   Toàn bộ trao đổi được lưu phục vụ đối soát minh bạch (BR-NEG-01)
                 </p>
 
-                {(thread?.messages.items || []).map((m, idx, arr) => {
-                  const prevMsg = idx > 0 ? arr[idx - 1] : null
-                  const showDateDivider =
-                    !prevMsg ||
-                    toDayKey(new Date(prevMsg.sentAt)) !== toDayKey(new Date(m.sentAt))
-
-                  const isMe =
-                    Boolean(session?.id && m.senderUserId === session.id) ||
-                    (role === "user" && m.senderRole === "Citizen") ||
-                    (role === "recycler" && m.senderRole === "Recycler")
-
-                  return (
-                    <div key={m.id} className="flex flex-col gap-1.5">
-                      {showDateDivider && (
-                        <div className="my-1 flex justify-center">
-                          <span className="rounded-full bg-surface-2 px-3 py-0.5 text-[10px] font-semibold text-muted">
-                            {formatDayDivider(m.sentAt)}
-                          </span>
-                        </div>
-                      )}
-
-                      {m.messageType === "System" ? (
-                        <div className="my-1 flex justify-center">
-                          <div className="max-w-[90%] rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-center text-[13px] leading-5 font-medium text-emerald-800">
-                            {m.messageContent}
+                {timelineMode === "merged" && activePartnerGroup ? (
+                  <>
+                    {loadingMergedThreads && (
+                      <div className="self-center rounded-full border border-line bg-white px-3 py-1 text-xs text-muted">
+                        Đang đồng bộ lịch sử tất cả các đơn...
+                      </div>
+                    )}
+                    {[...activePartnerGroup.orders].reverse().map((ord) => {
+                      const ordThread =
+                        ord.id === currentOrderId ? thread : groupThreadsMap[ord.id]
+                      const ordItems = ordThread?.messages.items ?? []
+                      return (
+                        <div key={`group-sec-${ord.id}`} className="flex flex-col gap-2.5">
+                          <div className="my-1">
+                            {renderOrderSummaryCard(ord, ordThread, true)}
                           </div>
-                        </div>
-                      ) : m.messageType === "Proposal" && m.proposal ? (
-                        (() => {
-                          const p = m.proposal
-                          const isPending = p.proposalStatus === "Pending"
-                          const isSuperseded = p.proposalStatus === "Superseded"
-                          const isAccepted = p.proposalStatus === "Accepted"
-                          const isRejected = p.proposalStatus === "Rejected"
-
-                          return (
-                            <div
-                              className={`flex items-end gap-2 ${
-                                isMe ? "justify-end" : "justify-start"
-                              } my-1`}
-                            >
-                              {!isMe && (
-                                <div
-                                  className={`hidden sm:flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${avatarToneClass(
-                                    partnerDisplayName,
-                                  )}`}
-                                >
-                                  {getInitials(partnerDisplayName)}
-                                </div>
-                              )}
-                              <div
-                                className={`flex flex-col ${
-                                  isMe ? "items-end" : "items-start"
-                                } max-w-full`}
-                              >
-                                <div
-                                  className={`w-full max-w-[min(100%,400px)] rounded-2xl border p-3.5 sm:p-4 transition-all ${
-                                    isSuperseded
-                                      ? "border-line bg-surface-2/60 text-muted opacity-65"
-                                      : isAccepted
-                                        ? "border-emerald-300 bg-emerald-50/80 shadow-xs"
-                                        : isPending
-                                          ? "border-amber-300 bg-amber-50/90 shadow-sm ring-1 ring-amber-200"
-                                          : "border-red-200 bg-red-50/70"
-                                  }`}
-                                >
-                                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
-                                    <span className="flex items-center gap-1.5 text-sm font-bold text-ink">
-                                      Bản đề xuất thương lượng
-                                    </span>
-                                    <span
-                                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                        isAccepted
-                                          ? "bg-emerald-100 text-emerald-800"
-                                          : isSuperseded
-                                            ? "bg-gray-200 text-gray-600"
-                                            : isPending
-                                              ? "bg-amber-200 text-amber-900"
-                                              : "bg-red-100 text-red-800"
-                                      }`}
-                                    >
-                                      {isAccepted
-                                        ? "Đã chấp thuận"
-                                        : isSuperseded
-                                          ? "Đã thay thế"
-                                          : isPending
-                                            ? "Đang chờ"
-                                            : isRejected
-                                              ? "Đã từ chối"
-                                              : "Đã đóng"}
-                                    </span>
-                                  </div>
-
-                                  <div className="mb-2.5 grid grid-cols-2 gap-2 text-sm text-body">
-                                    <div className="rounded-lg border border-line-soft bg-white/85 p-2">
-                                      <span className="block text-xs text-muted">
-                                        Đơn giá đề xuất
-                                      </span>
-                                      <span className="text-sm font-bold text-brand-deep tabular-nums">
-                                        {p.proposedPricePerKg.toLocaleString("vi-VN")} đ/kg
-                                      </span>
-                                    </div>
-                                    <div className="rounded-lg border border-line-soft bg-white/85 p-2">
-                                      <span className="block text-xs text-muted">
-                                        Khối lượng
-                                      </span>
-                                      <span className="text-sm font-bold text-ink tabular-nums">
-                                        {p.proposedWeightKg} kg
-                                      </span>
-                                    </div>
-                                    <div className="col-span-2 flex items-center justify-between gap-2 rounded-lg border border-brand/25 bg-brand/8 px-3 py-2">
-                                      <span className="text-xs font-semibold text-brand-deep">
-                                        Tổng giá ước tính
-                                      </span>
-                                      <span className="text-sm font-bold text-brand-deep tabular-nums">
-                                        {Math.round(
-                                          (p.proposedPricePerKg || 0) * (p.proposedWeightKg || 0),
-                                        ).toLocaleString("vi-VN")}{" "}
-                                        đ
-                                      </span>
-                                    </div>
-                                    <div className="col-span-2 rounded-lg border border-line-soft bg-white/85 p-2">
-                                      <span className="block text-xs text-muted">
-                                        Khung giờ thu gom
-                                      </span>
-                                      <span className="font-bold text-ink">
-                                        {p.proposedTimeSlot}
-                                      </span>
-                                    </div>
-                                    {(p.categoryCode || p.pickupAddress) && (
-                                      <div className="col-span-2 space-y-1 rounded-lg border border-line-soft bg-white/85 p-2">
-                                        {p.categoryCode && (
-                                          <p>
-                                            <span className="text-muted">Loại phế liệu: </span>
-                                            <b className="text-ink">{categoryLabel(p.categoryCode)}</b>
-                                          </p>
-                                        )}
-                                        {p.pickupAddress && (
-                                          <p>
-                                            <span className="text-muted">Điểm hẹn: </span>
-                                            <b className="text-ink">{p.pickupAddress}</b>
-                                          </p>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {p.note && (
-                                    <p className="mb-2.5 rounded-lg bg-white/70 p-2 text-sm leading-6 italic text-body">
-                                      "{p.note}"
-                                    </p>
-                                  )}
-
-                                  {isPending && (
-                                    <div className="border-t border-line/60 pt-2">
-                                      {!isMe ? (
-                                        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                                          <button
-                                            type="button"
-                                            onClick={() => handleRespondProposal(m.id, true)}
-                                            className="btn-primary col-span-2 min-h-10 px-3 text-[13px] font-semibold sm:min-h-9 sm:flex-1"
-                                          >
-                                            Chấp nhận
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setProposalErr("")
-                                              setProposalPrice(p.proposedPricePerKg)
-                                              setProposalWeight(p.proposedWeightKg)
-                                              syncProposalScheduleFromRaw(
-                                                p.proposedTimeSlot,
-                                                thread?.scheduledAt,
-                                              )
-                                              if (p.categoryCode) setProposalCategory(p.categoryCode)
-                                              if (p.pickupAddress) setProposalAddress(p.pickupAddress)
-                                              setIsProposalModalOpen(true)
-                                            }}
-                                            className="btn-outline min-h-10 px-3 text-[13px] font-semibold text-ink sm:min-h-9"
-                                          >
-                                            Đề xuất lại
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleRespondProposal(m.id, false)}
-                                            className="btn-ghost min-h-10 px-3 text-[13px] font-semibold text-red-600 sm:min-h-9"
-                                          >
-                                            Từ chối
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        <p className="text-center text-xs font-medium text-amber-800">
-                                          Đang chờ {partnerDisplayName} phản hồi (BR-NEG-03)
-                                        </p>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                                <span className="mt-1 px-1 text-[10px] text-muted">
-                                  {m.senderName} ·{" "}
-                                  {new Date(m.sentAt).toLocaleTimeString("vi-VN", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </span>
-                              </div>
-                            </div>
-                          )
-                        })()
-                      ) : (
-                        <div
-                          className={`flex items-end gap-2 ${
-                            isMe ? "justify-end" : "justify-start"
-                          }`}
-                        >
-                          {!isMe && (
-                            <div
-                              className={`flex size-7 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${avatarToneClass(
-                                partnerDisplayName,
-                              )}`}
-                            >
-                              {getInitials(partnerDisplayName)}
-                            </div>
+                          {ordItems.length === 0 ? (
+                            <p className="self-center text-xs text-muted italic">
+                              {ordThread
+                                ? "Chưa có tin nhắn nào trong đơn này."
+                                : "Đang tải tin nhắn..."}
+                            </p>
+                          ) : (
+                            ordItems.map((m, idx, arr) => renderMessageBubble(m, idx, arr))
                           )}
-                          <div
-                            className={`flex flex-col ${
-                              isMe ? "items-end" : "items-start"
-                            } max-w-[82%] sm:max-w-[72%]`}
-                          >
-                            <div
-                              className={`rounded-2xl px-3.5 py-2 shadow-2xs ${
-                                isMe
-                                  ? "rounded-br-xs bg-brand text-white"
-                                  : "rounded-bl-xs border border-line bg-white text-ink"
-                              }`}
-                            >
-                              {m.attachmentUrl && (
-                                <div className="mb-1.5 overflow-hidden rounded-xl">
-                                  <img
-                                    src={m.attachmentUrl}
-                                    alt="Ảnh đính kèm"
-                                    onClick={() => setPreviewImageUrl(m.attachmentUrl || null)}
-                                    className="max-h-[220px] w-full cursor-pointer object-cover transition-opacity hover:opacity-90"
-                                  />
-                                </div>
-                              )}
-                              {m.messageContent && (
-                                <p className="whitespace-pre-wrap text-[15px] leading-6 break-words">
-                                  {m.messageContent}
-                                </p>
-                              )}
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1 px-1 text-[10px] text-muted">
-                              <span>
-                                {new Date(m.sentAt).toLocaleTimeString("vi-VN", {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })}
-                              </span>
-                              {isMe &&
-                                (m.isRead ? (
-                                  <span className="inline-flex items-center gap-0.5 text-brand">
-                                    <CheckCheck className="size-3" />
-                                    Đã xem
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-0.5">
-                                    <Check className="size-3" />
-                                    Đã gửi
-                                  </span>
-                                ))}
-                            </div>
-                          </div>
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
+                      )
+                    })}
+                  </>
+                ) : (
+                  <>
+                    {currentOrderId &&
+                      !isInquiryOrder &&
+                      renderOrderSummaryCard(matchedOrderMeta, thread, false)}
+
+                    {(thread?.messages.items || []).map((m, idx, arr) =>
+                      renderMessageBubble(m, idx, arr),
+                    )}
+                  </>
+                )}
 
                 {/* Chỉ báo đang nhập */}
                 {partnerTyping && (
@@ -2321,6 +3028,18 @@ export default function Chat() {
                     {currentOrderId && !isInquiryOrder ? " giá" : " & Đề xuất"}
                   </span>
                 </span>
+              </button>
+            )}
+
+            {canCompose && thread?.isProposalLocked && !isRecycler && (
+              <button
+                type="button"
+                onClick={openInRoomHandoverModal}
+                className="inline-flex min-h-11 sm:min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-brand/30 bg-brand/8 px-3 text-[13px] font-semibold text-brand transition-colors hover:bg-brand/15"
+                title="Tạo thêm đơn bàn giao mới ngay trong phòng chat này"
+              >
+                <Plus className="size-4 shrink-0" />
+                <span className="hidden sm:inline">Tạo đơn mới</span>
               </button>
             )}
 
@@ -2456,7 +3175,7 @@ export default function Chat() {
                     !thread.isProposalLocked && (
                       <button
                         type="button"
-                        onClick={handleAcceptInitialTerms}
+                        onClick={() => handleAcceptInitialTerms(currentOrderId)}
                         className="btn-primary min-h-10 w-full justify-center text-[13px] font-semibold sm:min-h-9"
                       >
                         Chốt lịch ban đầu
@@ -2483,6 +3202,66 @@ export default function Chat() {
                     </button>
                   )}
                 </div>
+
+                {/* Danh sách tất cả các đơn trong cùng phòng chat */}
+                {activePartnerGroup && activePartnerGroup.orders.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-line bg-surface-2/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-bold text-ink">
+                        Các đơn trong phòng ({activePartnerGroup.orders.length})
+                      </p>
+                      {!isRecycler && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowInfoPanel(false)
+                            openInRoomHandoverModal()
+                          }}
+                          className="inline-flex items-center gap-0.5 text-xs font-semibold text-brand-deep hover:underline"
+                        >
+                          <Plus className="size-3.5" />
+                          Thêm đơn
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      {activePartnerGroup.orders.map((o) => {
+                        const oMeta = orderStatusMeta(o)
+                        const isSelected = o.id === currentOrderId && timelineMode === "single"
+                        return (
+                          <button
+                            key={`info-ord-${o.id}`}
+                            type="button"
+                            onClick={() => {
+                              setTimelineMode("single")
+                              selectOrderSession(o.id)
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                              isSelected
+                                ? "border-brand/35 bg-white font-semibold text-brand-deep shadow-2xs"
+                                : "border-line-soft bg-white/75 text-body hover:bg-white"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="block font-mono font-bold text-ink">
+                                {o.isInquiryOnly ? "Hỏi giá" : o.displayCode}
+                              </span>
+                              <span className="block truncate text-[11px] text-muted">
+                                {o.weightKg ? `${o.weightKg} kg · ` : ""}
+                                {o.slot || "Chưa chốt giờ"}
+                              </span>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${oMeta.badgeCls}`}
+                            >
+                              {oMeta.label}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Ảnh đính kèm đã chia sẻ trong phòng chat */}
                 <div>
@@ -2521,10 +3300,14 @@ export default function Chat() {
       {/* Modal tạo yêu cầu bàn giao tích hợp trong Chat */}
       <HandoverRequestModal
         open={handoverModalOpen}
-        onClose={() => setHandoverModalOpen(false)}
-        initialPartnerId={partnerIdParam || matchedOrderMeta?.recyclerId || ""}
-        initialPartnerName={partnerFromMap || matchedOrderMeta?.partner || ""}
+        onClose={() => {
+          setHandoverModalOpen(false)
+          setHandoverLockPartner(false)
+        }}
+        initialPartnerId={modalInitialPartnerId}
+        initialPartnerName={modalInitialPartnerName}
         initialWaste={wasteFromParam}
+        lockPartner={handoverLockPartner}
         onCreated={handleHandoverCreated}
       />
 
@@ -2793,9 +3576,13 @@ export default function Chat() {
                   setConfirmingAction(true)
                   try {
                     if (current.kind === "initial") {
-                      await executeAcceptInitialTerms()
+                      await executeAcceptInitialTerms(current.orderId)
                     } else {
-                      await executeRespondProposal(current.messageId, current.isAccepted)
+                      await executeRespondProposal(
+                        current.orderId,
+                        current.messageId,
+                        current.isAccepted,
+                      )
                     }
                     setPendingConfirm(null)
                   } finally {

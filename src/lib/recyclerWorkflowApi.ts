@@ -341,6 +341,7 @@ interface LocalWorkflowSyncState {
   handoverOrders: {
     id: string
     displayCode?: string
+    citizenUserId?: string
     citizenName?: string
     recyclerId?: string
     recycler: string
@@ -1277,6 +1278,7 @@ export interface SyncedHandoverOrder {
   id: string
   /** Mã rút gọn thân thiện hiển thị trên giao diện (VD: BH-A3F18C) */
   displayCode: string
+  citizenUserId?: string
   citizenName?: string
   partnerId?: string
   recyclerId?: string
@@ -1335,6 +1337,7 @@ function mapApiOrderToSynced(o: TradeOrderApiDto): SyncedHandoverOrder {
   return {
     id: o.id,
     displayCode: formatOrderDisplayCode(o.id),
+    citizenUserId: o.userId || undefined,
     citizenName: o.citizenName?.trim() || undefined,
     partnerId: o.partnerId,
     recyclerId: o.recyclerUserId || o.partnerId,
@@ -1466,6 +1469,7 @@ export async function createHandoverOrder(input: CreateHandoverInput): Promise<{
         {
           id: orderId,
           displayCode,
+          citizenUserId: getSession()?.id || undefined,
           citizenName: resolvedCitizenName,
           recyclerId: partnerGuid,
           recycler: resolvedPartnerName,
