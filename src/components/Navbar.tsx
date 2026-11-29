@@ -17,6 +17,7 @@ import {
   type NotificationUpdatedDetail,
 } from "@/lib/notificationsApi"
 import { useEntitlements } from "@/lib/servicePackageApi"
+import { useHasUnclaimedBlogReward } from "@/lib/blogApi"
 import ConfirmLogoutDialog from "@/components/ConfirmLogoutDialog"
 import UserAvatar from "@/components/UserAvatar"
 import { NAV_LINKS } from "@/data/nav"
@@ -323,6 +324,7 @@ function AccountMenu() {
 
 export default function Navbar() {
   const session = useSession()
+  const hasUnreadBlog = useHasUnclaimedBlogReward()
 
   return (
     <header className="fixed inset-x-0 top-0 z-50 h-[70px] border-b border-sage/25 bg-white/95 shadow-[0_4px_22px_rgba(15,31,21,0.06)] backdrop-blur-xl md:h-[76px]">
@@ -336,21 +338,34 @@ export default function Navbar() {
           aria-label="Điều hướng chính"
           className="hidden items-center gap-1 lg:flex"
         >
-          {NAV_LINKS.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end={link.to === "/"}
-              className={({ isActive }) =>
-                `relative px-3 py-2 text-sm whitespace-nowrap transition-colors after:absolute after:right-3 after:bottom-0 after:left-3 after:h-[2px] after:rounded-full after:bg-brand after:transition-transform ${
-                  isActive
-                    ? "font-semibold text-brand-deep after:scale-x-100"
-                    : "font-medium text-body after:scale-x-0 hover:text-brand-deep hover:after:scale-x-100"
-                }`}
-            >
-              {link.label}
-            </NavLink>
-          ))}
+          {NAV_LINKS.map((link) => {
+            const showBlogDot = link.to === "/blog" && hasUnreadBlog
+            return (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                end={link.to === "/"}
+                aria-label={showBlogDot ? `${link.label} (có bài chưa nhận thưởng)` : undefined}
+                className={({ isActive }) =>
+                  `relative px-3 py-2 text-sm whitespace-nowrap transition-colors after:absolute after:right-3 after:bottom-0 after:left-3 after:h-[2px] after:rounded-full after:bg-brand after:transition-transform ${
+                    isActive
+                      ? "font-semibold text-brand-deep after:scale-x-100"
+                      : "font-medium text-body after:scale-x-0 hover:text-brand-deep hover:after:scale-x-100"
+                  }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{link.label}</span>
+                  {showBlogDot && (
+                    <span
+                      aria-hidden="true"
+                      data-blog-unread-dot="desktop"
+                      className="size-2 shrink-0 rounded-full bg-brand ring-2 ring-white"
+                    />
+                  )}
+                </span>
+              </NavLink>
+            )
+          })}
         </nav>
 
         {/* ponytail: one height (40px) for every control here so the row reads as a single line */}

@@ -1,13 +1,21 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
+import { Check, Gift } from "lucide-react"
 import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import { ARTICLES, FEATURED, METRICS } from "@/data/insights"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
 import {
+  BLOG_READ_CHANGE_EVENT,
+  BLOG_READ_STORAGE_KEY,
+  BLOG_REWARD_POINTS,
+  claimBlogReadingReward,
   fetchPublishedBlogs,
   formatViDate,
+  readAllBlogReadStates,
+  syncPublishedBlogSlugs,
   type BlogPostSummaryDto,
+  type BlogReadState,
 } from "@/lib/blogApi"
 
 const VALUE_TONE = {
@@ -25,12 +33,28 @@ export default function Blog() {
   const [activeTag, setActiveTag] = useState("")
   const [queryText, setQueryText] = useState("")
   const [page, setPage] = useState(1)
+  const [readStates, setReadStates] = useState<Record<string, BlogReadState>>({})
   const pageSize = FIXED_PAGE_SIZE
 
   useEffect(() => {
     setQueryText(debouncedSearch.trim())
     setPage(1)
   }, [debouncedSearch])
+
+  useEffect(() => {
+    if (isSsrSmokeTest() || typeof window === "undefined") return
+    const sync = () => setReadStates(readAllBlogReadStates())
+    sync()
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === BLOG_READ_STORAGE_KEY) sync()
+    }
+    window.addEventListener(BLOG_READ_CHANGE_EVENT, sync)
+    window.addEventListener("storage", onStorage)
+    return () => {
+      window.removeEventListener(BLOG_READ_CHANGE_EVENT, sync)
+      window.removeEventListener("storage", onStorage)
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -42,8 +66,12 @@ export default function Blog() {
     })
       .then((res) => {
         if (!active) return
-        setPosts(res.data?.items ?? [])
-        setTotalPublished(res.data?.totalCount ?? res.data?.items?.length ?? 0)
+        const items = res.data?.items ?? []
+        setPosts(items)
+        setTotalPublished(res.data?.totalCount ?? items.length)
+        if (!queryText && !activeTag) {
+          syncPublishedBlogSlugs(items.map((p) => p.slug))
+        }
       })
       .catch(() => {
         if (!active) return
@@ -72,10 +100,15 @@ export default function Blog() {
     new Set((posts ?? []).flatMap((p) => p.tags ?? [])),
   ).slice(0, 8)
 
+  const handleClaimSingle = (slug: string) => {
+    if (!claimBlogReadingReward(slug, BLOG_REWARD_POINTS)) return
+    setReadStates(readAllBlogReadStates())
+  }
+
   return (
     <div className="page flex flex-col pb-20">
       {/* Blog Hero Header */}
-      <section className="relative pt-12 pb-16 md:pt-16 md:pb-20 text-center max-w-5xl mx-auto">
+      <section className="relative pt-12 pb-10 md:pt-16 md:pb-12 text-center max-w-5xl mx-auto">
         <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-[46px] xl:text-[50px] font-extrabold tracking-tight text-ink leading-[1.15] sm:whitespace-nowrap">
           Bài viết về rác thải &amp; kinh tế tuần hoàn
         </h1>
@@ -196,14 +229,19 @@ export default function Blog() {
                   </p>
                 )}
 
-                <div className="mt-5">
+                <div className="mt-5 flex flex-wrap items-center gap-3">
                   <Link
                     to={`/blog/${featuredLive.slug}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-deep hover:text-brand transition-colors"
+                    className="inline-flex min-h-10 items-center gap-1.5 text-xs font-semibold text-brand-deep hover:text-brand transition-colors"
                   >
                     <span>Đọc bài chi tiết</span>
                     <ArrowRight />
                   </Link>
+                  <BlogCardRewardControl
+                    slug={featuredLive.slug}
+                    state={readStates[featuredLive.slug]}
+                    onClaim={handleClaimSingle}
+                  />
                 </div>
               </div>
             </div>
@@ -368,7 +406,7 @@ export default function Blog() {
                       )}
 
                       {p.tags.length > 0 && (
-                        <div className="mt-4 flex flex-wrap gap-1.5 pt-3 border-t border-line-soft">
+                        <div className="mt-4 flex flex-wrap gap-1.5">
                           {p.tags.slice(0, 3).map((t) => (
                             <span
                               key={t}
@@ -379,6 +417,21 @@ export default function Blog() {
                           ))}
                         </div>
                       )}
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3">
+                        <Link
+                          to={`/blog/${p.slug}`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-deep hover:text-brand transition-colors"
+                        >
+                          <span>Đọc bài</span>
+                          <ArrowRight />
+                        </Link>
+                        <BlogCardRewardControl
+                          slug={p.slug}
+                          state={readStates[p.slug]}
+                          onClaim={handleClaimSingle}
+                        />
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -452,6 +505,50 @@ export default function Blog() {
         )}
       </section>
     </div>
+  )
+}
+
+function BlogCardRewardControl({
+  slug,
+  state,
+  onClaim,
+}: {
+  slug: string
+  state?: BlogReadState
+  onClaim: (slug: string) => void
+}) {
+  const progress = state?.progress ?? 0
+  const percent = Math.round(progress * 100)
+
+  if (state?.claimed) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-brand/25 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand-deep">
+        <Check aria-hidden="true" className="size-3.5" strokeWidth={2.4} />
+        <span>Đã nhận +{BLOG_REWARD_POINTS}đ</span>
+      </span>
+    )
+  }
+
+  if (progress >= 1) {
+    return (
+      <button
+        type="button"
+        onClick={() => onClaim(slug)}
+        className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-deep active:scale-[0.98]"
+      >
+        <Gift aria-hidden="true" className="size-3.5" />
+        <span>Nhận thưởng +{BLOG_REWARD_POINTS}đ</span>
+      </button>
+    )
+  }
+
+  return (
+    <Link
+      to={`/blog/${slug}`}
+      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-brand/30 bg-brand/8 px-3 text-xs font-semibold text-brand-deep transition-colors hover:border-brand/50 hover:bg-brand/14"
+    >
+      <span>{percent > 0 ? `Đọc tiếp (${percent}%) · +${BLOG_REWARD_POINTS}đ` : `Đọc nhận +${BLOG_REWARD_POINTS}đ`}</span>
+    </Link>
   )
 }
 

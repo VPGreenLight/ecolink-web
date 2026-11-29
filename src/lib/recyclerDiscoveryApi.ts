@@ -44,6 +44,29 @@ export function isPartnerOnline(partner: CollectionPartnerDto): boolean {
   return true
 }
 
+export function getOwnRecyclerPartnerId(
+  session?: { id?: string; role?: string; username?: string } | null,
+  profileRecyclerId?: string | null,
+): string | null {
+  if (!session || session.role !== "recycler") return null
+  if (profileRecyclerId?.trim()) return profileRecyclerId.trim()
+  if (session.id?.trim()) return session.id.trim()
+  const uname = session.username?.trim().toLowerCase()
+  if (uname === "recycler") return "22222222-2222-2222-2222-222222222222"
+  if (uname === "recycler_pro") return "22222223-2222-2222-2222-222222222223"
+  return null
+}
+
+export function isOwnCollectionPartner(
+  partnerId?: string | null,
+  session?: { id?: string; role?: string; username?: string } | null,
+  profileRecyclerId?: string | null,
+): boolean {
+  if (!partnerId || !session || session.role !== "recycler") return false
+  const ownId = getOwnRecyclerPartnerId(session, profileRecyclerId)
+  return Boolean(ownId && partnerId.trim().toLowerCase() === ownId.toLowerCase())
+}
+
 export interface DiscoveryFallbackSuggestionDto {
   suggestedExpandedRadiusKm: number
   guidanceMessage: string

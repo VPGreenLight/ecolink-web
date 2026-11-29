@@ -3,6 +3,7 @@ import { r as isSsrSmokeTest } from "./assets/hydration-DFDh5R3l.js";
 import { r as openAuthPopup } from "./assets/popupAuth-BBAIKi8j.js";
 import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-Dx7ZlDpO.js";
 import { _ as useEntitlements } from "./assets/servicePackageApi-W2U1_X2o.js";
+import { w as useHasUnclaimedBlogReward } from "./assets/blogApi-B1YTq_eI.js";
 import { t as ConfirmLogoutDialog } from "./assets/ConfirmLogoutDialog-BCtW4PUy.js";
 import { t as UserAvatar } from "./assets/UserAvatar-Dhp9LzfI.js";
 import { m as fetchMyVirtualTree } from "./assets/gamificationApi-BAUfIACF.js";
@@ -535,6 +536,7 @@ function AccountMenu$1() {
 }
 function Navbar() {
 	const session = useSession();
+	const hasUnreadBlog = useHasUnclaimedBlogReward();
 	return /* @__PURE__ */ jsx("header", {
 		className: "fixed inset-x-0 top-0 z-50 h-[70px] border-b border-sage/25 bg-white/95 shadow-[0_4px_22px_rgba(15,31,21,0.06)] backdrop-blur-xl md:h-[76px]",
 		children: /* @__PURE__ */ jsxs("div", {
@@ -553,12 +555,23 @@ function Navbar() {
 				/* @__PURE__ */ jsx("nav", {
 					"aria-label": "Điều hướng chính",
 					className: "hidden items-center gap-1 lg:flex",
-					children: NAV_LINKS.map((link) => /* @__PURE__ */ jsx(NavLink, {
-						to: link.to,
-						end: link.to === "/",
-						className: ({ isActive }) => `relative px-3 py-2 text-sm whitespace-nowrap transition-colors after:absolute after:right-3 after:bottom-0 after:left-3 after:h-[2px] after:rounded-full after:bg-brand after:transition-transform ${isActive ? "font-semibold text-brand-deep after:scale-x-100" : "font-medium text-body after:scale-x-0 hover:text-brand-deep hover:after:scale-x-100"}`,
-						children: link.label
-					}, link.to))
+					children: NAV_LINKS.map((link) => {
+						const showBlogDot = link.to === "/blog" && hasUnreadBlog;
+						return /* @__PURE__ */ jsx(NavLink, {
+							to: link.to,
+							end: link.to === "/",
+							"aria-label": showBlogDot ? `${link.label} (có bài chưa nhận thưởng)` : void 0,
+							className: ({ isActive }) => `relative px-3 py-2 text-sm whitespace-nowrap transition-colors after:absolute after:right-3 after:bottom-0 after:left-3 after:h-[2px] after:rounded-full after:bg-brand after:transition-transform ${isActive ? "font-semibold text-brand-deep after:scale-x-100" : "font-medium text-body after:scale-x-0 hover:text-brand-deep hover:after:scale-x-100"}`,
+							children: /* @__PURE__ */ jsxs("span", {
+								className: "inline-flex items-center gap-1.5",
+								children: [/* @__PURE__ */ jsx("span", { children: link.label }), showBlogDot && /* @__PURE__ */ jsx("span", {
+									"aria-hidden": "true",
+									"data-blog-unread-dot": "desktop",
+									className: "size-2 shrink-0 rounded-full bg-brand ring-2 ring-white"
+								})]
+							})
+						}, link.to);
+					})
 				}),
 				/* @__PURE__ */ jsxs("div", {
 					className: "ml-auto flex items-center gap-2 sm:gap-3",
@@ -895,21 +908,30 @@ var TAB_ICON = {
 };
 /** Bottom tab bar, only visible below the `lg` breakpoint. */
 function MobileNav() {
+	const hasUnreadBlog = useHasUnclaimedBlogReward();
 	return /* @__PURE__ */ jsx("nav", {
 		"aria-label": "Điều hướng chính (di động)",
 		className: "fixed right-2 bottom-2.5 left-2 z-40 grid grid-cols-5 overflow-hidden rounded-[14px] border border-line/80 bg-white/94 shadow-[0_8px_28px_rgba(15,31,21,0.14)] backdrop-blur-xl min-[360px]:right-2.5 min-[360px]:left-2.5 lg:hidden",
 		children: NAV_LINKS.map((link) => {
 			const Icon = TAB_ICON[link.to];
+			const showBlogDot = link.to === "/blog" && hasUnreadBlog;
 			return /* @__PURE__ */ jsx(NavLink, {
 				to: link.to,
 				end: link.to === "/",
-				title: link.label,
-				"aria-label": link.label,
+				title: showBlogDot ? `${link.label} — có bài chưa nhận thưởng` : link.label,
+				"aria-label": showBlogDot ? `${link.label} (có bài chưa nhận thưởng)` : link.label,
 				className: ({ isActive }) => `flex min-h-[54px] flex-col items-center justify-start gap-1 border-0 border-r border-line/60 px-0.5 pt-2 pb-1.5 text-center text-[10px] leading-[1.15] font-semibold tracking-[-0.015em] transition-colors last:border-r-0 min-[412px]:text-[11px] sm:px-1 sm:text-xs sm:tracking-normal ${isActive ? "bg-surface-2 text-brand-deep" : "text-body"}`,
-				children: ({ isActive }) => /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Icon, {
-					"aria-hidden": "true",
-					strokeWidth: isActive ? 2.15 : 1.75,
-					className: "size-[17px] shrink-0 sm:size-[18px]"
+				children: ({ isActive }) => /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs("span", {
+					className: "relative inline-flex",
+					children: [/* @__PURE__ */ jsx(Icon, {
+						"aria-hidden": "true",
+						strokeWidth: isActive ? 2.15 : 1.75,
+						className: "size-[17px] shrink-0 sm:size-[18px]"
+					}), showBlogDot && /* @__PURE__ */ jsx("span", {
+						"aria-hidden": "true",
+						"data-blog-unread-dot": "mobile",
+						className: `absolute -top-0.5 -right-1.5 size-2 rounded-full bg-brand ring-2 ${isActive ? "ring-surface-2" : "ring-white"}`
+					})]
 				}), /* @__PURE__ */ jsx("span", { children: "mobileLabel" in link ? link.mobileLabel : link.label })] })
 			}, link.to);
 		})
@@ -2157,17 +2179,17 @@ function RequireRole({ roles, children }) {
 *  đồng bộ, `lazy` chưa resolve sẽ render ra fallback nên phải nạp trước. */
 var loaders = {
 	Home: () => import("./assets/Home-BkvgQn6v.js"),
-	Blog: () => import("./assets/Blog-Dxzsiara.js"),
-	BlogDetail: () => import("./assets/BlogDetail-7vivNE-F.js"),
+	Blog: () => import("./assets/Blog-DVldVopc.js"),
+	BlogDetail: () => import("./assets/BlogDetail-abM8UP4v.js"),
 	Rewards: () => import("./assets/Rewards-CCqM-Ef3.js"),
 	LeaderboardPage: () => import("./assets/Leaderboard-CqlnkWqv.js"),
-	Scanner: () => import("./assets/Scanner-BdIgLqAH.js"),
-	MapPage: () => import("./assets/MapPage-C4YxGEam.js"),
+	Scanner: () => import("./assets/Scanner-Bi1u1nU-.js"),
+	MapPage: () => import("./assets/MapPage-0BIMfTqG.js"),
 	Feedback: () => import("./assets/Feedback-DcMScsFw.js"),
-	Guidance: () => import("./assets/Guidance-DViGmGuA.js"),
-	Waste: () => import("./assets/Waste-DRWY-MIr.js"),
-	Chat: () => import("./assets/Chat-Dk2R0kN3.js"),
-	JoinRecycler: () => import("./assets/JoinRecycler-BpTuXb8C.js"),
+	Guidance: () => import("./assets/Guidance-BJIN4gpT.js"),
+	Waste: () => import("./assets/Waste-B8FqbwN4.js"),
+	Chat: () => import("./assets/Chat-Drj4axbl.js"),
+	JoinRecycler: () => import("./assets/JoinRecycler-V23N0zDX.js"),
 	ResetPassword: () => import("./assets/ResetPassword-ChnsvxWz.js"),
 	Terms: () => import("./assets/Terms-DA6v1TTn.js"),
 	EcoFactsPage: () => import("./assets/EcoFactsPage-BbfIzBPD.js"),
@@ -2175,7 +2197,7 @@ var loaders = {
 	Register: () => import("./assets/Register-XY1mOKAy.js"),
 	Logout: () => import("./assets/Logout-94GKkFXl.js"),
 	NotFound: () => import("./assets/NotFound-Cuzh8QZo.js"),
-	Profile: () => import("./assets/Profile-WYNKiv3T.js"),
+	Profile: () => import("./assets/Profile-Br2qIHAQ.js"),
 	Notifications: () => import("./assets/Notifications-BH3Kvcm6.js"),
 	Password: () => import("./assets/Password-DRAJeet9.js"),
 	Receipt: () => import("./assets/Receipt-Cmuk7nVV.js"),
@@ -2183,33 +2205,33 @@ var loaders = {
 	Transactions: () => import("./assets/Transactions-fFbLx6ce.js"),
 	Gamification: () => import("./assets/Gamification-W5brSTfE.js"),
 	RecyclerHome: () => import("./assets/Home-CIqV9aWp.js"),
-	RecyclerFacility: () => import("./assets/Facility-Di2WRUfX.js"),
+	RecyclerFacility: () => import("./assets/Facility-BNevgK0J.js"),
 	RecyclerReviews: () => import("./assets/Reviews-CnMtP6CI.js"),
 	RecyclerPackages: () => import("./assets/Packages-CsTip86B.js"),
-	Requests: () => import("./assets/Requests-DCGMZitK.js"),
+	Requests: () => import("./assets/Requests-CoW-e906.js"),
 	Catalog: () => import("./assets/Catalog-Cv6nkc9_.js"),
 	RecyclerReceipt: () => import("./assets/Receipt-oPDWfBa5.js"),
-	StaffHome: () => import("./assets/Home-DKUQjHOX.js"),
+	StaffHome: () => import("./assets/Home-AIpjVDba.js"),
 	AiReview: () => import("./assets/AiReview-DNZWrBgg.js"),
 	Dataset: () => import("./assets/Dataset-CjBhTbvy.js"),
-	Applications: () => import("./assets/Applications-B7CWi7Su.js"),
+	Applications: () => import("./assets/Applications-B3CtiE38.js"),
 	Complaints: () => import("./assets/Complaints-CuL9wRiE.js"),
 	Accounts: () => import("./assets/Accounts-BDbUW3f0.js"),
-	BlogEditor: () => import("./assets/BlogEditor-WRUJIUpm.js"),
+	BlogEditor: () => import("./assets/BlogEditor-2kw1Pc3-.js"),
 	EcoFacts: () => import("./assets/EcoFacts-CXrldkOI.js"),
 	Gifts: () => import("./assets/Gifts-COWvzZ4O.js"),
 	AdminHome: () => import("./assets/Home-IFm89_eO.js"),
 	Reports: () => import("./assets/Reports-Csf2rh_G.js"),
 	StaffAccounts: () => import("./assets/StaffAccounts-BimW__QO.js"),
 	Permissions: () => import("./assets/Permissions-D_ve80gg.js"),
-	BlogReview: () => import("./assets/BlogReview-qPQ_j1HB.js"),
+	BlogReview: () => import("./assets/BlogReview-DvObXCER.js"),
 	Categories: () => import("./assets/Categories-Bhsnpz9t.js"),
 	Policy: () => import("./assets/Policy-9ixQnzHn.js"),
 	GamificationConfig: () => import("./assets/Gamification-6GBTGSvg.js"),
-	LeaderboardConfig: () => import("./assets/Leaderboard-DdQE9njx.js"),
+	LeaderboardConfig: () => import("./assets/Leaderboard-BLYUb_wH.js"),
 	Fees: () => import("./assets/Fees-Cp1_Yzpl.js"),
 	Reconciliation: () => import("./assets/Reconciliation-C51Lcc7o.js"),
-	AccountProfile: () => import("./assets/AccountProfile-BdHStBoV.js"),
+	AccountProfile: () => import("./assets/AccountProfile-yA3_g1Hw.js"),
 	AccountPassword: () => import("./assets/AccountPassword-Cik13BJz.js")
 };
 var PAGES = Object.fromEntries(Object.keys(loaders).map((name) => [name, lazy(loaders[name])]));

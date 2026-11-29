@@ -32,6 +32,7 @@ import {
   validateAppointmentSelection,
 } from "@/data/handover"
 import { clearSessionOnUnauthorized, rotateRefreshTokenSingleFlight } from "@/lib/api"
+import { isOwnCollectionPartner } from "@/lib/recyclerDiscoveryApi"
 import { getRefreshToken, useRole, useSession } from "@/lib/session"
 import {
   acceptOrderInitialTerms,
@@ -248,6 +249,8 @@ export default function Chat() {
   const addressFromMap = searchParams.get("partnerAddress")
   const wasteFromParam = searchParams.get("waste") ?? ""
   const wantsNewHandover = searchParams.get("newHandover") === "1"
+  const isRecycler = role === "recycler"
+  const isSelfPartnerParam = isOwnCollectionPartner(partnerIdParam, session)
 
   // Danh sách các phiên chat / đơn bàn giao (trình bày kiểu Messenger sidebar)
   const [availableOrders, setAvailableOrders] = useState<ChatSessionItem[]>([])
@@ -256,14 +259,32 @@ export default function Chat() {
 
   // Giao diện responsive kiểu Messenger (list vs chat trên mobile + drawer thông tin đơn)
   const [mobileView, setMobileView] = useState<"list" | "chat">(() =>
-    orderIdParam || partnerIdParam || partnerFromMap ? "chat" : "list",
+    orderIdParam || (!isRecycler && (partnerIdParam || partnerFromMap)) ? "chat" : "list",
   )
+  const [selfChatNotice, setSelfChatNotice] = useState(isSelfPartnerParam)
   const [showInfoPanel, setShowInfoPanel] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [listFilter, setListFilter] = useState<"all" | "unread" | "active" | "closed">("all")
 
   // Modal tạo yêu cầu bàn giao tích hợp trực tiếp trong /chat (thay thế trang /user/handover)
   const [handoverModalOpen, setHandoverModalOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isSelfPartnerParam) return
+    setSelfChatNotice(true)
+    if (!orderIdParam) setMobileView("list")
+    setSearchParams(
+      (prev) => {
+        prev.delete("partnerId")
+        prev.delete("partnerName")
+        prev.delete("partnerAddress")
+        prev.delete("newHandover")
+        prev.delete("waste")
+        return prev
+      },
+      { replace: true },
+    )
+  }, [isSelfPartnerParam, orderIdParam, setSearchParams])
 
   useEffect(() => {
     if (!wantsNewHandover || role === "recycler") return
@@ -351,7 +372,6 @@ export default function Chat() {
   // Modal xem ảnh phóng to
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
 
-  const isRecycler = role === "recycler"
   const hasPartnerContext = Boolean(!isRecycler && (partnerIdParam || partnerFromMap))
   const canCompose = Boolean(currentOrderId || hasPartnerContext)
 
@@ -892,6 +912,9 @@ export default function Chat() {
   // Đảm bảo có orderId hợp lệ trên PostgreSQL khi bắt đầu từ Chiều A (Chat trước -> Lên đơn)
   const ensureActiveOrderId = async (): Promise<string> => {
     if (currentOrderId) return currentOrderId
+    if (isRecycler || isOwnCollectionPartner(partnerIdParam, session)) {
+      throw new Error("Không thể tạo cuộc trò chuyện thương lượng với cơ sở của chính bạn.")
+    }
     if (!hasPartnerContext) {
       throw new Error("Vui lòng chọn một cơ sở thu mua từ bản đồ hoặc chọn đơn có sẵn.")
     }
@@ -1435,6 +1458,22 @@ export default function Chat() {
       }
     >
       {/* Khung Messenger chiếm trọn vùng làm việc trên cả Web và Mobile */}
+      {selfChatNotice && (
+        <div
+          role="status"
+          className="mx-3 mt-2 mb-1 flex items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/8 px-3.5 py-2.5 text-sm text-brand-deep sm:mx-0"
+        >
+          <span>Bạn không thể tự nhắn thương lượng hoặc đặt lịch với cơ sở thu mua của chính mình.</span>
+          <button
+            type="button"
+            onClick={() => setSelfChatNotice(false)}
+            aria-label="Đóng thông báo"
+            className="shrink-0 rounded-full p-1 text-brand-deep hover:bg-brand/15"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       <div
         className={`relative flex min-h-[460px] overflow-hidden bg-surface ${
           isRecycler

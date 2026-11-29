@@ -13,12 +13,15 @@ import {
   searchPlacesOnSubmit,
   type GeocodingSuggestionDto,
 } from "@/lib/geocodingApi"
+import { fetchCurrentUserProfile } from "@/lib/authApi"
 import {
   DISCOVERY_CATEGORIES,
   formatDistance,
   formatVnd,
+  getOwnRecyclerPartnerId,
   getRecyclerPublicDetail,
   isDiscoverableCategory,
+  isOwnCollectionPartner,
   isPartnerOnline,
   LOCATION_PRESETS,
   RADIUS_OPTIONS,
@@ -304,6 +307,13 @@ export default function MapPage() {
   const [keyword, setKeyword] = useState<string>("")
   const [debouncedKeyword, setDebouncedKeyword] = useState<string>("")
   const [sortBy, setSortBy] = useState<RecyclerSortBy>("distance")
+
+  useEffect(() => {
+    if (isSsrSmokeTest()) return
+    if (session?.role === "recycler" && !session.id && hasLiveBackendAuth()) {
+      void fetchCurrentUserProfile().catch(() => {})
+    }
+  }, [session?.role, session?.id])
 
   useEffect(() => {
     if (isSsrSmokeTest()) return
@@ -646,7 +656,11 @@ export default function MapPage() {
     return base
   }, [radiusKm])
 
+  const ownPartnerId = getOwnRecyclerPartnerId(session)
   const activePartner = selectedDetail ?? partners.find((p) => p.id === selectedId) ?? null
+  const isActivePartnerOwn = Boolean(
+    activePartner && isOwnCollectionPartner(activePartner.id, session),
+  )
   const activePartnerIndex = activePartner
     ? partners.findIndex((p) => p.id === activePartner.id)
     : -1
@@ -799,6 +813,7 @@ export default function MapPage() {
             source={coords.source}
             partners={partners}
             selectedPartnerId={activePartner?.id ?? null}
+            ownPartnerId={ownPartnerId}
             locatingGps={locatingGps}
             onSelectPartner={(id) => setSelectedId(id)}
             onMapPinClick={handleMapPinClick}
@@ -892,6 +907,7 @@ export default function MapPage() {
                         Thu mua lưu động
                       </span>
                     )}
+                    {isActivePartnerOwn && <OwnFacilityBadge />}
                   </div>
                   <p className="mt-0.5 truncate text-[13px] leading-5 text-muted">{activePartner.address}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
@@ -935,18 +951,27 @@ export default function MapPage() {
                 >
                   Xem bảng giá
                 </button>
-                <Link
-                  to={chatUrl}
-                  onClick={(e) => {
-                    if (isGuest) {
-                      e.preventDefault()
-                      openAuthPopup("login")
-                    }
-                  }}
-                  className="btn-primary min-h-10 rounded-xl px-2 text-[13px] font-semibold min-[360px]:px-3"
-                >
-                  Nhắn thương lượng
-                </Link>
+                {isActivePartnerOwn ? (
+                  <Link
+                    to="/recycler/facility"
+                    className="btn-primary min-h-10 rounded-xl px-2 text-[13px] font-semibold min-[360px]:px-3"
+                  >
+                    Quản lý cơ sở
+                  </Link>
+                ) : (
+                  <Link
+                    to={chatUrl}
+                    onClick={(e) => {
+                      if (isGuest) {
+                        e.preventDefault()
+                        openAuthPopup("login")
+                      }
+                    }}
+                    className="btn-primary min-h-10 rounded-xl px-2 text-[13px] font-semibold min-[360px]:px-3"
+                  >
+                    Nhắn thương lượng
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -1186,6 +1211,7 @@ export default function MapPage() {
             <ul className="divide-y divide-line-soft">
               {partners.map((p, index) => {
                 const isSelected = p.id === activePartner?.id
+                const isOwn = isOwnCollectionPartner(p.id, session)
                 const { matchedMat, minPrice } = getPartnerPriceSummary(p, category)
 
                 return (
@@ -1259,6 +1285,7 @@ export default function MapPage() {
                                 Thu mua lưu động
                               </span>
                             )}
+                            {isOwn && <OwnFacilityBadge />}
                           </div>
                           <p className="mt-0.5 truncate text-[13px] leading-5 text-muted">{p.address}</p>
 
@@ -1349,6 +1376,7 @@ export default function MapPage() {
                         loadingDetail={loadingDetail}
                         handoverUrl={handoverUrl}
                         chatUrl={chatUrl}
+                        isOwnPartner={isOwn}
                         onFocusOnMap={() => focusMobileMap(p.id)}
                       />
                     )}
@@ -1475,6 +1503,7 @@ export default function MapPage() {
                         Thu mua lưu động
                       </span>
                     )}
+                    {isActivePartnerOwn && <OwnFacilityBadge />}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
                     <OnlineStatusBadge online={isPartnerOnline(activePartner)} />
@@ -1505,6 +1534,7 @@ export default function MapPage() {
                 loadingDetail={loadingDetail}
                 handoverUrl={handoverUrl}
                 chatUrl={chatUrl}
+                isOwnPartner={isActivePartnerOwn}
               />
             </div>
           </div>
@@ -1515,6 +1545,14 @@ export default function MapPage() {
 }
 
 /* ---------------------------------------------------------------- Chi tiết cơ sở & bảng giá */
+
+function OwnFacilityBadge() {
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full border border-brand/35 bg-brand/12 px-2 py-0.5 text-[10px] font-semibold text-brand-deep">
+      Cơ sở của bạn
+    </span>
+  )
+}
 
 function OnlineStatusBadge({ online }: { online: boolean }) {
   return (
@@ -1540,6 +1578,7 @@ function PartnerDetail({
   loadingDetail,
   handoverUrl,
   chatUrl,
+  isOwnPartner = false,
   onFocusOnMap,
 }: {
   partner: CollectionPartnerDto
@@ -1547,6 +1586,7 @@ function PartnerDetail({
   loadingDetail: boolean
   handoverUrl: string
   chatUrl: string
+  isOwnPartner?: boolean
   onFocusOnMap?: () => void
 }) {
   const session = useSession()
@@ -1769,32 +1809,54 @@ function PartnerDetail({
           </ul>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
-          <Link
-            to={handoverUrl}
-            onClick={(e) => {
-              if (isGuest) {
-                e.preventDefault()
-                openAuthPopup("login")
-              }
-            }}
-            className="btn-primary min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
-          >
-            Đặt lịch bàn giao
-          </Link>
-          <Link
-            to={chatUrl}
-            onClick={(e) => {
-              if (isGuest) {
-                e.preventDefault()
-                openAuthPopup("login")
-              }
-            }}
-            className="btn-outline min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
-          >
-            Nhắn thương lượng
-          </Link>
-        </div>
+        {isOwnPartner ? (
+          <div className="mt-3 rounded-xl border border-brand/25 bg-brand/6 p-3">
+            <p className="text-[13px] leading-5 font-medium text-brand-deep">
+              Đây là cơ sở thu mua của bạn. Bạn không thể đặt lịch hoặc nhắn thương lượng với chính mình.
+            </p>
+            <div className="mt-2.5 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+              <Link
+                to="/recycler/facility"
+                className="btn-primary min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+              >
+                Quản lý kho bãi
+              </Link>
+              <Link
+                to="/recycler/catalog"
+                className="btn-outline min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+              >
+                Cập nhật bảng giá
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+            <Link
+              to={handoverUrl}
+              onClick={(e) => {
+                if (isGuest) {
+                  e.preventDefault()
+                  openAuthPopup("login")
+                }
+              }}
+              className="btn-primary min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+            >
+              Đặt lịch bàn giao
+            </Link>
+            <Link
+              to={chatUrl}
+              onClick={(e) => {
+                if (isGuest) {
+                  e.preventDefault()
+                  openAuthPopup("login")
+                }
+              }}
+              className="btn-outline min-h-11 rounded-xl px-3 text-sm font-semibold sm:min-h-9"
+            >
+              Nhắn thương lượng
+            </Link>
+          </div>
+        )}
       </div>
 
       <div className="mt-3 border-t border-line-soft pt-3">
@@ -2142,7 +2204,7 @@ function FallbackPanel({
         </div>
       )}
 
-      {(fallback?.allowCommunityPickupPost ?? true) && (
+      {session?.role !== "recycler" && (fallback?.allowCommunityPickupPost ?? true) && (
         <div className="rounded-lg border border-line p-3.5 text-sm leading-6">
           <p className="font-medium text-ink">Đăng yêu cầu chờ đối tác nhận đơn</p>
           <p className="mt-0.5 text-body">
