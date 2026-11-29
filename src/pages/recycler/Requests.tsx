@@ -496,7 +496,7 @@ export default function Requests() {
             </p>
           ) : (
             <>
-            <ul className="flex flex-col gap-3 md:hidden">
+            <ul className="grid gap-3 md:grid-cols-2 xl:hidden">
               {pagedActive.map((h) => (
                 <li key={h.id} className="card flex flex-col gap-3 p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -579,12 +579,12 @@ export default function Requests() {
                 </li>
               ))}
             </ul>
-            <div className="hidden md:block">
+            <div className="hidden xl:block">
             <Table head={["Mã", "Địa chỉ", "Khung giờ", "Tiền ước tính", "Trạng thái", "Thao tác"]}>
               {pagedActive.map((h) => (
                 <tr key={h.id}>
                   <Td className="tabular-nums whitespace-nowrap">{h.displayCode}</Td>
-                  <Td className="min-w-[220px] max-w-[340px]">
+                  <Td className="min-w-[180px] max-w-[300px]">
                     <div className="leading-snug break-words">{h.address}</div>
                     {h.citizenName && (
                       <div className="text-sm text-muted">Người gửi: {h.citizenName}</div>

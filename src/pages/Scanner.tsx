@@ -617,8 +617,8 @@ export default function Scanner() {
         </div>
       </header>
 
-      <div className="mt-4 grid gap-5 md:grid-cols-12">
-        <section className="flex flex-col gap-3 md:col-span-6">
+      <div className="mt-4 grid grid-cols-1 gap-5 md:grid-cols-12">
+        <section className="flex min-w-0 flex-col gap-3 md:col-span-6">
           {camera ? (
             <CameraPanel
               onShoot={(capturedFile, autoScan) => {
@@ -648,6 +648,7 @@ export default function Scanner() {
             <Preview
               isGuest={isGuest}
               file={preview}
+              phase={phase}
               scanning={phase === "scanning"}
               done={phase === "done"}
               result={activeResult}
@@ -655,6 +656,7 @@ export default function Scanner() {
               showBoxes={showBoxes}
               onSelectObject={setSelectedObjectIndex}
               onToggleBoxes={() => setShowBoxes((v) => !v)}
+              onScan={() => void runScan()}
               onReset={reset}
               onPick={pick}
               onCamera={() => {
@@ -821,7 +823,7 @@ export default function Scanner() {
           )}
         </section>
 
-        <section className="md:col-span-6">
+        <section className="min-w-0 md:col-span-6">
           <AiPanel
             phase={phase}
             canScan={!!preview}
@@ -849,6 +851,7 @@ const sampleShot = "sample" as const
 function Preview({
   isGuest = false,
   file,
+  phase,
   scanning,
   done,
   result,
@@ -856,12 +859,14 @@ function Preview({
   showBoxes,
   onSelectObject,
   onToggleBoxes,
+  onScan,
   onReset,
   onPick,
   onCamera,
 }: {
   isGuest?: boolean
   file: File | typeof sampleShot
+  phase: Phase
   scanning: boolean
   done: boolean
   result: ViewModelResult | null
@@ -869,6 +874,7 @@ function Preview({
   showBoxes: boolean
   onSelectObject: (idx: number) => void
   onToggleBoxes: () => void
+  onScan: () => void
   onReset: () => void
   onPick: (f: File | null) => void
   onCamera: () => void
@@ -1118,27 +1124,43 @@ function Preview({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 border-t border-surface-2 bg-white px-4 py-2.5">
-        <span className="truncate text-sm text-body">
-          {file === sampleShot ? r.imageCaption : file.name}
-        </span>
-        <label
-          onClick={(e) => {
-            if (isGuest) {
-              e.preventDefault()
-              openAuthPopup("login")
-            }
-          }}
-          className="btn-outline min-h-10 shrink-0 cursor-pointer px-3.5 text-[13px] font-semibold sm:min-h-9"
-        >
-          {isGuest ? "Đăng nhập để đổi ảnh" : "Đổi ảnh"}
-          <input
-            type="file"
-            accept=".jpg,.jpeg,.png,.webp,.bmp,image/*"
-            className="sr-only"
-            onChange={(e) => onPick(e.target.files?.[0] ?? null)}
-          />
-        </label>
+      <div className="flex flex-col gap-2.5 border-t border-surface-2 bg-white px-3.5 py-3 sm:px-4 sm:py-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <span className="min-w-0 truncate text-xs text-body sm:text-sm">
+            {file === sampleShot ? r.imageCaption : file.name}
+          </span>
+          <label
+            onClick={(e) => {
+              if (isGuest) {
+                e.preventDefault()
+                openAuthPopup("login")
+              }
+            }}
+            className="btn-outline min-h-9 shrink-0 cursor-pointer px-3 text-[13px] font-semibold"
+          >
+            {isGuest ? "Đăng nhập để đổi ảnh" : "Đổi ảnh"}
+            <input
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp,.bmp,image/*"
+              className="sr-only"
+              onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+            />
+          </label>
+        </div>
+
+        <div className="md:hidden">
+          <button
+            type="button"
+            onClick={onScan}
+            disabled={scanning}
+            className={`min-h-11 w-full rounded-xl text-sm font-semibold ${
+              phase === "done" ? "btn-outline" : "btn-primary"
+            }`}
+          >
+            <SparkIcon />
+            {phase === "idle" ? "Quét AI phân loại ngay" : CTA[phase]}
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -1252,15 +1274,17 @@ function AiPanel({
       <AiFace
         {...faceMeta}
         action={
-          <button
-            type="button"
-            onClick={onScan}
-            disabled={phase === "scanning" || !canScan}
-            className="btn-primary min-h-10 shrink-0 rounded-xl px-4 text-sm font-semibold sm:min-h-9"
-          >
-            <SparkIcon />
-            {CTA[phase]}
-          </button>
+          <div className={canScan ? "hidden md:block" : ""}>
+            <button
+              type="button"
+              onClick={onScan}
+              disabled={phase === "scanning" || !canScan}
+              className="btn-primary min-h-10 shrink-0 rounded-xl px-4 text-sm font-semibold sm:min-h-9"
+            >
+              <SparkIcon />
+              {CTA[phase]}
+            </button>
+          </div>
         }
       />
 

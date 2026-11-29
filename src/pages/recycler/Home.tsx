@@ -328,7 +328,7 @@ export default function RecyclerHome() {
               )}
             </Link>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {entitlements.hasVerifiedBlueBadge && (
                 <span className="inline-flex h-9 items-center gap-1 rounded-full bg-sky-50 px-2.5 text-[11px] font-bold whitespace-nowrap text-sky-700 ring-1 ring-sky-200">
                   <ShieldCheck className="size-3.5 shrink-0" />
@@ -493,7 +493,7 @@ export default function RecyclerHome() {
                   Biến động sản lượng 6 tháng gần đây{!loadingTx && chartData.isSampleSeries ? " (dữ liệu tham khảo)" : ""}
                 </p>
               </div>
-              <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-brand-deep">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-brand-deep">
                 6 tháng
               </span>
             </div>
@@ -544,13 +544,13 @@ export default function RecyclerHome() {
                   Tỉ trọng khối lượng theo nhóm vật liệu chính
                 </p>
               </div>
-              <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-semibold text-muted">
                 Top 4
               </span>
             </div>
             {loadingTx ? (
-              <div className="flex flex-col items-center gap-5 sm:flex-row" aria-hidden="true">
-                <div className="size-28 shrink-0 animate-pulse rounded-full border-[14px] border-surface-2 bg-white" />
+              <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row" aria-hidden="true">
+                <div className="size-24 shrink-0 animate-pulse rounded-full border-[14px] border-surface-2 bg-white xl:size-28" />
                 <ul className="w-full flex-1 space-y-2.5">
                   {[0, 1, 2, 3].map((i) => (
                     <li key={i} className="h-4 w-full animate-pulse rounded bg-surface-2" />
@@ -558,13 +558,13 @@ export default function RecyclerHome() {
                 </ul>
               </div>
             ) : (
-            <div className="flex flex-col items-center gap-5 sm:flex-row">
+            <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row">
               {(() => {
                 const r = 42
                 const c = 2 * Math.PI * r
                 let offset = 0
                 return (
-                  <svg viewBox="0 0 112 112" className="size-28 shrink-0 -rotate-90" aria-hidden="true">
+                  <svg viewBox="0 0 112 112" className="size-24 shrink-0 -rotate-90 xl:size-28" aria-hidden="true">
                     <circle
                       cx="56"
                       cy="56"
@@ -834,7 +834,7 @@ export default function RecyclerHome() {
             }
             return (
               <>
-                <ul className="flex flex-col gap-3 md:hidden">
+                <ul className="grid gap-3 md:grid-cols-2 xl:hidden">
                   {filteredTx.map((it) => (
                     <li
                       key={it.receiptId || it.requestId}
@@ -863,7 +863,7 @@ export default function RecyclerHome() {
                     </li>
                   ))}
                 </ul>
-                <div className="hidden md:block">
+                <div className="hidden xl:block">
                 <Table head={["Mã biên nhận", "Người dân", "Loại phế liệu", "Khối lượng", "Giá trị", "Thời điểm"]}>
                   {filteredTx.map((it) => (
                     <tr key={it.receiptId || it.requestId}>

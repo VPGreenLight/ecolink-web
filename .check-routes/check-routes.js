@@ -1,6 +1,7 @@
-import { C as signIn, O as useSession, T as syncSessionState, c as rotateRefreshTokenSingleFlight, d as ROLE_LABEL, f as getAccessToken, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, m as getRefreshToken, n as apiRequest, o as getResolvedApiHost, u as ROLE_HOME, v as isRealJwt, w as signOut, y as isStoredAccessTokenExpired } from "./assets/api-EEdo2tj_.js";
+import { C as signIn, O as useSession, T as syncSessionState, d as ROLE_LABEL, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, u as ROLE_HOME, w as signOut } from "./assets/api-EEdo2tj_.js";
 import { r as isSsrSmokeTest } from "./assets/hydration-DFDh5R3l.js";
 import { r as openAuthPopup } from "./assets/popupAuth-BBAIKi8j.js";
+import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-Dx7ZlDpO.js";
 import { _ as useEntitlements } from "./assets/servicePackageApi-W2U1_X2o.js";
 import { t as ConfirmLogoutDialog } from "./assets/ConfirmLogoutDialog-BCtW4PUy.js";
 import { t as UserAvatar } from "./assets/UserAvatar-Dhp9LzfI.js";
@@ -11,7 +12,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import * as signalR from "@microsoft/signalr";
 import { BookOpen, Gift, Home, MapPin, MessageSquare, ScanLine, X } from "lucide-react";
 //#region src/components/AuthLayout.tsx
 /** Khung trang riêng cho Đăng nhập / Đăng ký.
@@ -127,61 +127,6 @@ function AuthLayout() {
 			})]
 		})]
 	});
-}
-//#endregion
-//#region src/lib/notificationsApi.ts
-/** [STT 169] Lấy danh sách thông báo hệ thống & bộ đếm chưa đọc (GET /api/v1/notifications). */
-async function fetchMyNotifications(params) {
-	const qs = new URLSearchParams();
-	if (typeof params?.isRead === "boolean") qs.set("isRead", String(params.isRead));
-	if (params?.notificationType) qs.set("notificationType", params.notificationType);
-	qs.set("pageNumber", String(params?.pageNumber ?? 1));
-	qs.set("pageSize", String(params?.pageSize ?? 20));
-	return apiRequest(`/api/v1/notifications?${qs.toString()}`, { method: "GET" });
-}
-var NOTIFICATIONS_UPDATED_EVENT = "ecolink:notifications-updated";
-function emitNotificationsUpdated(detail) {
-	if (typeof window === "undefined") return;
-	window.dispatchEvent(new CustomEvent(NOTIFICATIONS_UPDATED_EVENT, { detail }));
-}
-/** [STT 170] Đánh dấu một thông báo là đã đọc (PATCH /api/v1/notifications/{notificationId}/read). */
-async function markNotificationRead(notificationId) {
-	const res = await apiRequest(`/api/v1/notifications/${notificationId}/read`, { method: "PATCH" });
-	if (res.success) emitNotificationsUpdated({ delta: -1 });
-	return res;
-}
-/** [STT 171] Đánh dấu toàn bộ thông báo chưa đọc của tài khoản là đã xem (PUT /api/v1/notifications/read-all). */
-async function markAllNotificationsRead() {
-	const res = await apiRequest("/api/v1/notifications/read-all", { method: "PUT" });
-	if (res.success) emitNotificationsUpdated({ unreadCount: 0 });
-	return res;
-}
-async function resolveSignalRToken() {
-	let token = getAccessToken();
-	if (token && !isRealJwt(token) && getRefreshToken()) token = await rotateRefreshTokenSingleFlight();
-	else if (token && isRealJwt(token) && isStoredAccessTokenExpired(10) && getRefreshToken()) token = await rotateRefreshTokenSingleFlight();
-	return isRealJwt(token) ? token : "";
-}
-/**
-* [STT 172] Kết nối SignalR Real-Time Notification Hub (`/hubs/notifications`).
-* Trả về `null` khi chạy trên SSR Node.js.
-*/
-function createNotificationHubConnection(handlers) {
-	if (typeof window === "undefined") return null;
-	const resolvedBase = "".trim().replace(/\/+$/, "") || getResolvedApiHost();
-	const hubUrl = resolvedBase ? `${resolvedBase}/hubs/notifications` : "/hubs/notifications";
-	const connection = new signalR.HubConnectionBuilder().withUrl(hubUrl, {
-		accessTokenFactory: resolveSignalRToken,
-		transport: signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling
-	}).withAutomaticReconnect([
-		0,
-		2e3,
-		5e3,
-		1e4
-	]).configureLogging(signalR.LogLevel.Warning).build();
-	if (handlers.onReceiveNotification) connection.on("ReceiveNotification", handlers.onReceiveNotification);
-	if (handlers.onUnreadCountUpdated) connection.on("UnreadCountUpdated", handlers.onUnreadCountUpdated);
-	return connection;
 }
 //#endregion
 //#region src/data/nav.ts
@@ -649,43 +594,16 @@ function Navbar() {
 		})
 	});
 }
-var FALLBACK_NOTES = [
-	{
-		id: "n1",
-		title: "Lịch thu gom đã được xác nhận",
-		message: "Cô Ba Thu Gom đã nhận yêu cầu của bạn và chốt khung giờ 10:00 - 12:00.",
-		time: "Hôm nay, 09:34",
-		isRead: false,
-		isBackend: false
-	},
-	{
-		id: "n2",
-		title: "Biên nhận hoàn tất",
-		message: "Tiền giao dịch BH-2609-0184 đã chuyển về tài khoản của bạn.",
-		time: "Hôm nay, 11:02",
-		isRead: false,
-		isBackend: false
-	},
-	{
-		id: "n3",
-		title: "Nhắc nhở điểm danh",
-		message: "Bạn bỏ lỡ điểm danh hôm qua, chuỗi đã tính lại từ đầu.",
-		time: "Hôm qua, 20:00",
-		isRead: true,
-		isBackend: false
-	}
-];
-function mapNotificationDto(n) {
+function mapNotificationDto(n, isBackend = true) {
 	return {
-		id: n.id,
+		...n,
 		title: n.title || "Thông báo hệ thống",
-		message: n.message,
 		time: new Date(n.createdAt).toLocaleString("vi-VN"),
-		isRead: n.isRead,
-		isBackend: true
+		isBackend
 	};
 }
 function NotificationBellMenu({ isLoggedIn }) {
+	const session = useSession();
 	const [open, setOpen] = useState(false);
 	const [filter, setFilter] = useState("all");
 	const [items, setItems] = useState([]);
@@ -717,9 +635,34 @@ function NotificationBellMenu({ isLoggedIn }) {
 			return;
 		}
 		if (!live) {
-			setItems(FALLBACK_NOTES);
-			setUnreadCount(FALLBACK_NOTES.filter((n) => !n.isRead).length);
-			return;
+			const initial = getOfflineNotifications().map((n) => mapNotificationDto(n, false));
+			setItems(initial);
+			setUnreadCount(initial.filter((n) => !n.isRead).length);
+			const onLocalUpdated = (e) => {
+				const detail = e.detail;
+				if (detail?.readId) {
+					setItems((prev) => {
+						const next = prev.map((it) => it.id === detail.readId ? {
+							...it,
+							isRead: true
+						} : it);
+						setUnreadCount(next.filter((it) => !it.isRead).length);
+						return next;
+					});
+					return;
+				}
+				if (typeof detail?.unreadCount === "number") {
+					setUnreadCount(Math.max(0, detail.unreadCount));
+					if (detail.unreadCount === 0) setItems((prev) => prev.map((it) => ({
+						...it,
+						isRead: true
+					})));
+				}
+			};
+			window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated);
+			return () => {
+				window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdated);
+			};
 		}
 		let active = true;
 		const syncNotifications = () => {
@@ -729,7 +672,7 @@ function NotificationBellMenu({ isLoggedIn }) {
 				pageSize: 20
 			}).then((res) => {
 				if (!active || !res.success || !res.data) return;
-				setItems((res.data.items ?? []).map(mapNotificationDto));
+				setItems((res.data.items ?? []).map((n) => mapNotificationDto(n, true)));
 				setUnreadCount(res.data.unreadCount ?? 0);
 				setErr("");
 			}).catch((error) => {
@@ -741,6 +684,17 @@ function NotificationBellMenu({ isLoggedIn }) {
 		syncNotifications();
 		const onUpdated = (e) => {
 			const detail = e.detail;
+			if (detail?.readId) {
+				setItems((prev) => {
+					const next = prev.map((it) => it.id === detail.readId ? {
+						...it,
+						isRead: true
+					} : it);
+					setUnreadCount(typeof detail.unreadCount === "number" ? Math.max(0, detail.unreadCount) : next.filter((it) => !it.isRead).length);
+					return next;
+				});
+				return;
+			}
 			if (typeof detail?.unreadCount === "number") {
 				setUnreadCount(Math.max(0, detail.unreadCount));
 				if (detail.unreadCount === 0) setItems((prev) => prev.map((it) => ({
@@ -784,6 +738,7 @@ function NotificationBellMenu({ isLoggedIn }) {
 		if (note.isBackend && live) try {
 			await markNotificationRead(note.id);
 		} catch {}
+		else markOfflineNotificationRead(note.id);
 	};
 	const handleMarkAll = async () => {
 		if (busyAll || unreadCount === 0) return;
@@ -793,6 +748,7 @@ function NotificationBellMenu({ isLoggedIn }) {
 				isRead: true
 			})));
 			setUnreadCount(0);
+			markAllOfflineNotificationsRead();
 			return;
 		}
 		setBusyAll(true);
@@ -876,40 +832,52 @@ function NotificationBellMenu({ isLoggedIn }) {
 					}) : visibleItems.length === 0 ? /* @__PURE__ */ jsx("p", {
 						className: "px-4 py-6 text-center text-sm text-muted",
 						children: filter === "unread" ? "Không có thông báo chưa đọc." : "Chưa có thông báo nào."
-					}) : visibleItems.map((note) => /* @__PURE__ */ jsxs("button", {
-						type: "button",
-						role: "menuitem",
-						onClick: () => void handleMarkOne(note),
-						className: `flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${note.isRead ? "bg-white" : "bg-brand/[0.04]"}`,
-						children: [
-							/* @__PURE__ */ jsxs("div", {
-								className: "flex items-start justify-between gap-2",
-								children: [/* @__PURE__ */ jsx("span", {
-									className: "text-sm font-bold text-ink",
-									children: note.title
-								}), !note.isRead && /* @__PURE__ */ jsx("span", {
-									className: "mt-1.5 size-2 shrink-0 rounded-full bg-brand",
-									"aria-hidden": "true"
-								})]
-							}),
-							/* @__PURE__ */ jsx("p", {
-								className: "text-sm leading-5 text-body",
-								children: note.message
-							}),
-							/* @__PURE__ */ jsx("span", {
-								className: "text-xs text-muted tabular-nums",
-								children: note.time
-							})
-						]
-					}, note.id))]
+					}) : visibleItems.map((note) => {
+						const target = resolveNotificationTarget(note, session?.role);
+						return /* @__PURE__ */ jsxs(Link, {
+							to: target.to,
+							role: "menuitem",
+							onClick: () => {
+								handleMarkOne(note);
+								setOpen(false);
+							},
+							className: `flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${note.isRead ? "bg-white" : "bg-brand/[0.04]"}`,
+							children: [
+								/* @__PURE__ */ jsxs("div", {
+									className: "flex items-start justify-between gap-2",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "text-sm font-bold text-ink",
+										children: note.title
+									}), !note.isRead && /* @__PURE__ */ jsx("span", {
+										className: "mt-1.5 size-2 shrink-0 rounded-full bg-brand",
+										"aria-hidden": "true"
+									})]
+								}),
+								/* @__PURE__ */ jsx("p", {
+									className: "text-sm leading-5 text-body",
+									children: note.message
+								}),
+								/* @__PURE__ */ jsxs("div", {
+									className: "mt-0.5 flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "text-xs text-muted tabular-nums",
+										children: note.time
+									}), /* @__PURE__ */ jsxs("span", {
+										className: "text-xs font-semibold text-brand-deep",
+										children: [target.label, " →"]
+									})]
+								})
+							]
+						}, note.id);
+					})]
 				}),
 				/* @__PURE__ */ jsx("div", {
 					className: "border-t border-line-soft bg-surface-2/40 px-4 py-2 text-right",
 					children: /* @__PURE__ */ jsx(Link, {
-						to: "/account/profile",
+						to: "/account/notifications",
 						onClick: () => setOpen(false),
 						className: "inline-flex min-h-9 items-center text-xs font-semibold text-brand-deep hover:underline",
-						children: "Hồ sơ cá nhân →"
+						children: "Xem tất cả thông báo →"
 					})
 				})
 			]
@@ -1620,14 +1588,14 @@ function AdminShell({ role }) {
 			/* @__PURE__ */ jsx("header", {
 				className: "sticky top-0 z-40 h-14 border-b border-line-soft bg-white/90 backdrop-blur-xl",
 				children: /* @__PURE__ */ jsxs("div", {
-					className: "flex h-full items-center gap-2.5 px-3 sm:gap-3 sm:px-4 lg:px-6",
+					className: "flex h-full items-center gap-2 px-2.5 sm:gap-3 sm:px-4 lg:px-6",
 					children: [
 						/* @__PURE__ */ jsxs("button", {
 							type: "button",
 							onClick: () => setOpen((v) => !v),
 							"aria-expanded": open,
 							"aria-controls": "admin-nav",
-							className: "grid size-10 shrink-0 place-items-center rounded-lg text-ink transition-colors hover:bg-surface-2 lg:hidden",
+							className: "grid size-9 shrink-0 place-items-center rounded-lg text-ink transition-colors hover:bg-surface-2 sm:size-10 lg:hidden",
 							children: [/* @__PURE__ */ jsx("svg", {
 								viewBox: "0 0 24 24",
 								className: "size-5",
@@ -1645,7 +1613,7 @@ function AdminShell({ role }) {
 						role === "recycler" ? /* @__PURE__ */ jsx(Link, {
 							to: "/",
 							"aria-label": "EcoLink - Trang chủ",
-							className: "shrink-0",
+							className: "min-w-0 shrink-0",
 							children: /* @__PURE__ */ jsx("img", {
 								src: "/assets/brand/logo1.png",
 								alt: "EcoLink",
@@ -1656,18 +1624,18 @@ function AdminShell({ role }) {
 							alt: "EcoLink",
 							className: "h-6 w-auto shrink-0 sm:h-7"
 						}),
-						/* @__PURE__ */ jsx("span", {
+						role !== "recycler" && /* @__PURE__ */ jsx("span", {
 							className: "shrink-0 rounded-md bg-brand/10 px-2 py-1 text-[10px] font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]",
 							children: ROLE_LABEL[role]
 						}),
 						/* @__PURE__ */ jsxs("div", {
-							className: "ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5",
+							className: "ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5",
 							children: [
 								role === "recycler" && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs(Link, {
 									to: "/",
 									title: "Home",
 									"aria-label": "Home",
-									className: "inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-xs font-semibold text-body transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:px-3",
+									className: "inline-flex size-9 items-center justify-center gap-1.5 rounded-full border border-line bg-white text-xs font-semibold text-body transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:h-10 sm:w-auto sm:px-3",
 									children: [/* @__PURE__ */ jsx(Home, {
 										className: "size-4 shrink-0 text-brand",
 										"aria-hidden": "true"
@@ -1679,7 +1647,7 @@ function AdminShell({ role }) {
 									to: "/chat",
 									title: "Chat thương lượng",
 									"aria-label": "Chat thương lượng",
-									className: "grid size-10 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink",
+									className: "grid size-9 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:size-10",
 									children: /* @__PURE__ */ jsx(MessageSquare, {
 										className: "size-4",
 										"aria-hidden": "true"
@@ -1715,7 +1683,7 @@ function AdminShell({ role }) {
 									src: "/assets/brand/logo1.png",
 									alt: "EcoLink",
 									className: "h-6 w-auto"
-								}), /* @__PURE__ */ jsx("span", {
+								}), role !== "recycler" && /* @__PURE__ */ jsx("span", {
 									className: "rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase",
 									children: ROLE_LABEL[role]
 								})]
@@ -1837,7 +1805,7 @@ function AccountMenu({ name, avatarUrl, label, items }) {
 			"aria-haspopup": "menu",
 			"aria-expanded": open,
 			onClick: () => setOpen((v) => !v),
-			className: "flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-white py-1 pr-2 pl-1 transition-colors hover:border-sage-line hover:bg-surface-2",
+			className: "flex min-h-9 items-center gap-1 rounded-full border border-line bg-white py-0.5 pr-1.5 pl-0.5 transition-colors hover:border-sage-line hover:bg-surface-2 sm:min-h-10 sm:gap-1.5 sm:py-1 sm:pr-2 sm:pl-1",
 			children: [/* @__PURE__ */ jsx(UserAvatar, {
 				name,
 				avatarUrl,
@@ -1972,6 +1940,17 @@ function NotificationBellPopover({ role }) {
 		syncNotifications();
 		const onUpdated = (e) => {
 			const detail = e.detail;
+			if (detail?.readId) {
+				setItems((prev) => {
+					const next = prev.map((it) => it.id === detail.readId ? {
+						...it,
+						isRead: true
+					} : it);
+					setUnreadCount(typeof detail.unreadCount === "number" ? Math.max(0, detail.unreadCount) : next.filter((it) => !it.isRead).length);
+					return next;
+				});
+				return;
+			}
 			if (typeof detail?.unreadCount === "number") {
 				setUnreadCount(Math.max(0, detail.unreadCount));
 				if (detail.unreadCount === 0) setItems((prev) => prev.map((it) => ({
@@ -2006,12 +1985,13 @@ function NotificationBellPopover({ role }) {
 	}, [live]);
 	const handleMarkOne = async (n) => {
 		if (n.isRead || !live) return;
+		setItems((prev) => prev.map((x) => x.id === n.id ? {
+			...x,
+			isRead: true
+		} : x));
+		setUnreadCount((c) => Math.max(0, c - 1));
 		try {
 			await markNotificationRead(n.id);
-			setItems((prev) => prev.map((x) => x.id === n.id ? {
-				...x,
-				isRead: true
-			} : x));
 		} catch {}
 	};
 	const handleMarkAll = async () => {
@@ -2038,7 +2018,7 @@ function NotificationBellPopover({ role }) {
 			onClick: () => setOpen((v) => !v),
 			"aria-label": unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : "Thông báo",
 			"aria-expanded": open,
-			className: "relative grid size-10 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink",
+			className: "relative grid size-9 place-items-center rounded-full border border-line bg-white text-muted transition-colors hover:border-sage-line hover:bg-surface-2 hover:text-ink sm:size-10",
 			children: [/* @__PURE__ */ jsxs("svg", {
 				viewBox: "0 0 24 24",
 				fill: "none",
@@ -2089,39 +2069,51 @@ function NotificationBellPopover({ role }) {
 					}) : items.length === 0 ? /* @__PURE__ */ jsx("p", {
 						className: "px-4 py-6 text-center text-sm leading-6 text-muted",
 						children: "Chưa có thông báo nào."
-					}) : items.map((n) => /* @__PURE__ */ jsxs("button", {
-						type: "button",
-						onClick: () => void handleMarkOne(n),
-						className: `flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${n.isRead ? "bg-white" : "bg-brand/5"}`,
-						children: [
-							/* @__PURE__ */ jsxs("div", {
-								className: "flex items-start justify-between gap-2",
-								children: [/* @__PURE__ */ jsx("span", {
-									className: "text-sm font-bold text-ink",
-									children: n.title
-								}), !n.isRead && /* @__PURE__ */ jsx("span", {
-									className: "mt-1 size-2 shrink-0 rounded-full bg-brand",
-									"aria-hidden": "true"
-								})]
-							}),
-							/* @__PURE__ */ jsx("p", {
-								className: "text-sm leading-6 text-body",
-								children: n.message
-							}),
-							/* @__PURE__ */ jsx("span", {
-								className: "text-xs text-muted tabular-nums",
-								children: new Date(n.createdAt).toLocaleString("vi-VN")
-							})
-						]
-					}, n.id))]
+					}) : items.map((n) => {
+						const target = resolveNotificationTarget(n, role);
+						return /* @__PURE__ */ jsxs(Link, {
+							to: target.to,
+							onClick: () => {
+								handleMarkOne(n);
+								setOpen(false);
+							},
+							className: `flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-surface-2 ${n.isRead ? "bg-white" : "bg-brand/5"}`,
+							children: [
+								/* @__PURE__ */ jsxs("div", {
+									className: "flex items-start justify-between gap-2",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "text-sm font-bold text-ink",
+										children: n.title
+									}), !n.isRead && /* @__PURE__ */ jsx("span", {
+										className: "mt-1 size-2 shrink-0 rounded-full bg-brand",
+										"aria-hidden": "true"
+									})]
+								}),
+								/* @__PURE__ */ jsx("p", {
+									className: "text-sm leading-6 text-body",
+									children: n.message
+								}),
+								/* @__PURE__ */ jsxs("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ jsx("span", {
+										className: "text-xs text-muted tabular-nums",
+										children: new Date(n.createdAt).toLocaleString("vi-VN")
+									}), /* @__PURE__ */ jsxs("span", {
+										className: "text-xs font-semibold text-brand-deep",
+										children: [target.label, " →"]
+									})]
+								})
+							]
+						}, n.id);
+					})]
 				}),
 				/* @__PURE__ */ jsx("div", {
 					className: "border-t border-line-soft bg-surface-2/40 px-4 py-2.5 text-right",
 					children: /* @__PURE__ */ jsx(Link, {
-						to: role === "recycler" ? "/account/profile" : `/${role}/account`,
+						to: getNotificationsPagePath(role),
 						onClick: () => setOpen(false),
 						className: "inline-flex min-h-10 items-center text-sm font-semibold text-brand-deep hover:underline",
-						children: "Mở trang Hồ sơ & Thông báo →"
+						children: "Xem tất cả thông báo →"
 					})
 				})
 			]
@@ -2169,42 +2161,43 @@ var loaders = {
 	BlogDetail: () => import("./assets/BlogDetail-7vivNE-F.js"),
 	Rewards: () => import("./assets/Rewards-CCqM-Ef3.js"),
 	LeaderboardPage: () => import("./assets/Leaderboard-CqlnkWqv.js"),
-	Scanner: () => import("./assets/Scanner-C0kV91-I.js"),
+	Scanner: () => import("./assets/Scanner-BdIgLqAH.js"),
 	MapPage: () => import("./assets/MapPage-B5TTiKmD.js"),
-	Feedback: () => import("./assets/Feedback-CdzfFlyB.js"),
-	Guidance: () => import("./assets/Guidance-BZlKzw_e.js"),
-	Waste: () => import("./assets/Waste-CLLbB5Fw.js"),
-	Chat: () => import("./assets/Chat-B6gkkrGn.js"),
-	JoinRecycler: () => import("./assets/JoinRecycler-DqKKYv2N.js"),
+	Feedback: () => import("./assets/Feedback-BcHsp_yL.js"),
+	Guidance: () => import("./assets/Guidance-DViGmGuA.js"),
+	Waste: () => import("./assets/Waste-DRWY-MIr.js"),
+	Chat: () => import("./assets/Chat-DFwrGLIh.js"),
+	JoinRecycler: () => import("./assets/JoinRecycler-BEvE3swk.js"),
 	ResetPassword: () => import("./assets/ResetPassword-ChnsvxWz.js"),
-	Terms: () => import("./assets/Terms-C3rZ86P-.js"),
-	EcoFactsPage: () => import("./assets/EcoFactsPage-B3VhmT-q.js"),
+	Terms: () => import("./assets/Terms-DA6v1TTn.js"),
+	EcoFactsPage: () => import("./assets/EcoFactsPage-BbfIzBPD.js"),
 	Login: () => import("./assets/Login-DMBsv_tR.js"),
 	Register: () => import("./assets/Register-XY1mOKAy.js"),
 	Logout: () => import("./assets/Logout-94GKkFXl.js"),
 	NotFound: () => import("./assets/NotFound-Cuzh8QZo.js"),
-	Profile: () => import("./assets/Profile-CnA_C-ws.js"),
-	Password: () => import("./assets/Password-Be5Z8Iia.js"),
-	Receipt: () => import("./assets/Receipt-DyN9zONZ.js"),
-	Payout: () => import("./assets/Payout-KlXKQCvq.js"),
-	Transactions: () => import("./assets/Transactions-DOrztQcZ.js"),
-	Gamification: () => import("./assets/Gamification-BPB10JYz.js"),
-	RecyclerHome: () => import("./assets/Home-B50LK1gX.js"),
-	RecyclerFacility: () => import("./assets/Facility-BxzRdx6N.js"),
-	RecyclerReviews: () => import("./assets/Reviews-I0QISNzs.js"),
-	RecyclerPackages: () => import("./assets/Packages-tLTbK4YQ.js"),
-	Requests: () => import("./assets/Requests-VYRSlTxx.js"),
-	Catalog: () => import("./assets/Catalog-D2xGcQxO.js"),
-	RecyclerReceipt: () => import("./assets/Receipt-DOdQP9E2.js"),
-	StaffHome: () => import("./assets/Home-C84NK_UQ.js"),
-	AiReview: () => import("./assets/AiReview-atiakpJA.js"),
-	Dataset: () => import("./assets/Dataset-DtmnvFp4.js"),
-	Applications: () => import("./assets/Applications-HqVEMTre.js"),
-	Complaints: () => import("./assets/Complaints-D9hcyVcQ.js"),
-	Accounts: () => import("./assets/Accounts-CPy8iefq.js"),
-	BlogEditor: () => import("./assets/BlogEditor-DcrY36bg.js"),
-	EcoFacts: () => import("./assets/EcoFacts-swO9yY8k.js"),
-	Gifts: () => import("./assets/Gifts-DddCSq-n.js"),
+	Profile: () => import("./assets/Profile-BSkLcs0A.js"),
+	Notifications: () => import("./assets/Notifications-BH3Kvcm6.js"),
+	Password: () => import("./assets/Password-DRAJeet9.js"),
+	Receipt: () => import("./assets/Receipt-Cvssb_uZ.js"),
+	Payout: () => import("./assets/Payout-BU2uiyXc.js"),
+	Transactions: () => import("./assets/Transactions-BvV8xaW0.js"),
+	Gamification: () => import("./assets/Gamification-W5brSTfE.js"),
+	RecyclerHome: () => import("./assets/Home-CY4Xwruj.js"),
+	RecyclerFacility: () => import("./assets/Facility-C8xfTQle.js"),
+	RecyclerReviews: () => import("./assets/Reviews-DcFwM5_N.js"),
+	RecyclerPackages: () => import("./assets/Packages-CsmGGPFv.js"),
+	Requests: () => import("./assets/Requests-DL9zFqdE.js"),
+	Catalog: () => import("./assets/Catalog-aJ7oov1K.js"),
+	RecyclerReceipt: () => import("./assets/Receipt-vd9d6uto.js"),
+	StaffHome: () => import("./assets/Home-CRG_9cWi.js"),
+	AiReview: () => import("./assets/AiReview-DNZWrBgg.js"),
+	Dataset: () => import("./assets/Dataset-CjBhTbvy.js"),
+	Applications: () => import("./assets/Applications-BYUqhZsl.js"),
+	Complaints: () => import("./assets/Complaints-CuL9wRiE.js"),
+	Accounts: () => import("./assets/Accounts-BDbUW3f0.js"),
+	BlogEditor: () => import("./assets/BlogEditor-WRUJIUpm.js"),
+	EcoFacts: () => import("./assets/EcoFacts-CXrldkOI.js"),
+	Gifts: () => import("./assets/Gifts-COWvzZ4O.js"),
 	AdminHome: () => import("./assets/Home-IFm89_eO.js"),
 	Reports: () => import("./assets/Reports-Csf2rh_G.js"),
 	StaffAccounts: () => import("./assets/StaffAccounts-BimW__QO.js"),
@@ -2227,7 +2220,7 @@ function preloadPages() {
 //#region src/App.tsx
 /** Trang nạp theo route (xem `src/lazyPages.ts`) - không import tĩnh ở đây
 *  nữa, để bundle không kéo toàn bộ project vào lần mở đầu tiên. */
-var { Home: Home$1, Blog, BlogDetail, Rewards, LeaderboardPage, Scanner, MapPage, Feedback, Guidance, Waste, Chat, JoinRecycler, ResetPassword, Terms, EcoFactsPage, Login, Register, Logout, NotFound, Profile, Password, Receipt: Receipt$1, Payout, Transactions, Gamification, RecyclerHome, RecyclerFacility, RecyclerReviews, RecyclerPackages, Requests, Catalog, RecyclerReceipt, StaffHome, AiReview, Dataset, Applications, Complaints, Accounts, BlogEditor, EcoFacts, Gifts, AdminHome, Reports, StaffAccounts, Permissions, BlogReview, Categories, Policy, GamificationConfig, LeaderboardConfig, Fees, Reconciliation, AccountProfile, AccountPassword } = PAGES;
+var { Home: Home$1, Blog, BlogDetail, Rewards, LeaderboardPage, Scanner, MapPage, Feedback, Guidance, Waste, Chat, JoinRecycler, ResetPassword, Terms, EcoFactsPage, Login, Register, Logout, NotFound, Profile, Notifications, Password, Receipt: Receipt$1, Payout, Transactions, Gamification, RecyclerHome, RecyclerFacility, RecyclerReviews, RecyclerPackages, Requests, Catalog, RecyclerReceipt, StaffHome, AiReview, Dataset, Applications, Complaints, Accounts, BlogEditor, EcoFacts, Gifts, AdminHome, Reports, StaffAccounts, Permissions, BlogReview, Categories, Policy, GamificationConfig, LeaderboardConfig, Fees, Reconciliation, AccountProfile, AccountPassword } = PAGES;
 /** Mọi route sau đăng nhập đều khai báo vai trò được vào. Không có route nào
 *  "ai cũng vào được": mọi chức năng đều thuộc đúng một vai trò trong tài
 *  liệu use case.
@@ -2357,10 +2350,7 @@ function AppRoutes() {
 							}),
 							/* @__PURE__ */ jsx(Route, {
 								path: "notifications",
-								element: /* @__PURE__ */ jsx(Navigate, {
-									to: "/account/profile",
-									replace: true
-								})
+								element: /* @__PURE__ */ jsx(Notifications, {})
 							}),
 							/* @__PURE__ */ jsx(Route, {
 								path: "password",
@@ -2453,6 +2443,10 @@ function AppRoutes() {
 					/* @__PURE__ */ jsx(Route, {
 						path: "packages",
 						element: /* @__PURE__ */ jsx(RecyclerPackages, {})
+					}),
+					/* @__PURE__ */ jsx(Route, {
+						path: "notifications",
+						element: /* @__PURE__ */ jsx(Notifications, {})
 					})
 				]
 			}),
@@ -2506,6 +2500,10 @@ function AppRoutes() {
 					/* @__PURE__ */ jsx(Route, {
 						path: "account/password",
 						element: /* @__PURE__ */ jsx(AccountPassword, {})
+					}),
+					/* @__PURE__ */ jsx(Route, {
+						path: "notifications",
+						element: /* @__PURE__ */ jsx(Notifications, {})
 					})
 				]
 			}),
@@ -2567,6 +2565,10 @@ function AppRoutes() {
 					/* @__PURE__ */ jsx(Route, {
 						path: "account/password",
 						element: /* @__PURE__ */ jsx(AccountPassword, {})
+					}),
+					/* @__PURE__ */ jsx(Route, {
+						path: "notifications",
+						element: /* @__PURE__ */ jsx(Notifications, {})
 					})
 				]
 			})
@@ -2602,6 +2604,7 @@ var BY_ROLE = {
 		["/user/payout", "Quy chuẩn thanh toán tiền phế liệu trực tiếp"],
 		["/user/transactions", "Lịch sử biên nhận bàn giao"],
 		["/user/gamification", "Cây ảo của bạn"],
+		["/account/notifications", "Thông báo"],
 		["/chat", "Tạo yêu cầu"]
 	],
 	recycler: [
@@ -2611,7 +2614,8 @@ var BY_ROLE = {
 		["/recycler/receipt", "Tạo biên nhận thu gom"],
 		["/recycler/facility", "Hồ sơ kho bãi"],
 		["/recycler/reviews", "Đánh giá từ người dùng"],
-		["/recycler/packages", "Gói dịch vụ"]
+		["/recycler/packages", "Gói dịch vụ"],
+		["/recycler/notifications", "Thông báo"]
 	],
 	staff: [
 		["/staff", "Việc đang chờ bạn xử lý"],
@@ -2624,7 +2628,8 @@ var BY_ROLE = {
 		["/staff/ecofacts", "Quản lý Eco Fact"],
 		["/staff/gifts", "Quà tặng và voucher"],
 		["/staff/account", "Việc đang chờ"],
-		["/staff/account/password", "Đổi mật khẩu"]
+		["/staff/account/password", "Đổi mật khẩu"],
+		["/staff/notifications", "Thông báo"]
 	],
 	admin: [
 		["/admin", "Dashboard và thống kê"],
@@ -2639,7 +2644,8 @@ var BY_ROLE = {
 		["/admin/fees", "Cấu hình phí giao dịch"],
 		["/admin/reconciliation", "Đối soát và dòng tiền"],
 		["/admin/account", "Việc đang chờ"],
-		["/admin/account/password", "Đổi mật khẩu"]
+		["/admin/account/password", "Đổi mật khẩu"],
+		["/admin/notifications", "Thông báo"]
 	]
 };
 var failed = 0;

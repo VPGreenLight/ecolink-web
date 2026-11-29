@@ -1,0 +1,189 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="ecolink-pkg-fe" name="Package Frontend">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1900" pageHeight="1580" adaptiveColors="auto">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <mxCell id="title" value="&lt;b style=&quot;font-size:18px&quot;&gt;UML Package Diagram — Frontend (EcoLink Web)&lt;/b&gt;&lt;br&gt;&lt;font color=&quot;#5A626E&quot; style=&quot;font-size:12px&quot;&gt;Kiến trúc phân gói mã nguồn React 19 + TypeScript + Tailwind CSS v4 + Vite 8 (src/)&lt;/font&gt;" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;fontColor=#1B1F24;" vertex="1" parent="1">
+          <mxGeometry x="180" y="20" width="900" height="52" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_app" value="&lt;b&gt;«package» app&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(src/ — 8 files: Entry, Routing &amp;amp; SSR Check)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=170;tabHeight=24;tabPosition=left;html=1;whiteSpace=wrap;container=1;collapsible=0;verticalAlign=top;align=left;spacingTop=28;spacingLeft=14;fillColor=#E7F6EC;strokeColor=#3D8B5B;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="600" y="96" width="760" height="154" as="geometry"/>
+        </mxCell>
+        <mxCell id="app_bootstrap" value="&lt;b&gt;app::bootstrap &amp;amp; types&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• main.tsx (StrictMode, CSS, Leaflet) · index.css (Tailwind v4)&lt;br&gt;• vite-env.d.ts · node-shims.d.ts&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=155;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_app">
+          <mxGeometry x="20" y="56" width="350" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="app_routing" value="&lt;b&gt;app::routing &amp;amp; check&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• App.tsx (AppRoutes, GlobalAuthListener, Shells)&lt;br&gt;• lazyPages.ts (React.lazy) · check.tsx · check-routes.tsx&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=145;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_app">
+          <mxGeometry x="385" y="56" width="355" height="82" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_pages" value="&lt;b&gt;«package» pages&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(src/pages/ — 54 màn hình theo phân hệ &amp;amp; vai trò RBAC)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=200;tabHeight=26;tabPosition=left;html=1;whiteSpace=wrap;container=1;collapsible=0;verticalAlign=top;align=left;spacingTop=30;spacingLeft=14;fillColor=#F3FAF5;strokeColor=#4D9E6A;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="180" y="325" width="1600" height="305" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_public" value="&lt;b&gt;pages::public&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(19)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;&lt;i&gt;Khám phá &amp;amp; Tương tác:&lt;/i&gt;&lt;br&gt;Home, Scanner, MapPage,&lt;br&gt;Guidance, Waste, Feedback&lt;br&gt;&lt;i&gt;Cộng đồng &amp;amp; Chat:&lt;/i&gt;&lt;br&gt;Blog, BlogDetail, Rewards,&lt;br&gt;Leaderboard, EcoFactsPage,&lt;br&gt;Terms, JoinRecycler, Chat&lt;br&gt;&lt;i&gt;Xác thực &amp;amp; Hệ thống:&lt;/i&gt;&lt;br&gt;Login, Register, ResetPassword,&lt;br&gt;Logout, NotFound&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=125;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="20" y="62" width="315" height="225" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_account" value="&lt;b&gt;pages::account&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(2)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Profile.tsx&lt;br&gt;&amp;nbsp;&amp;nbsp;(/account/profile)&lt;br&gt;• Password.tsx&lt;br&gt;&amp;nbsp;&amp;nbsp;(/account/password)&lt;br&gt;&lt;br&gt;&lt;i&gt;Dùng chung 4 vai trò&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=115;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="355" y="62" width="180" height="225" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_user" value="&lt;b&gt;pages::user&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(4)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Receipt.tsx&lt;br&gt;• Payout.tsx&lt;br&gt;• Transactions.tsx&lt;br&gt;• Gamification.tsx&lt;br&gt;&lt;br&gt;&lt;i&gt;Phân hệ Người dân&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=110;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="555" y="62" width="205" height="225" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_recycler" value="&lt;b&gt;pages::recycler&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(7)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Home.tsx&lt;br&gt;• Requests.tsx&lt;br&gt;• Catalog.tsx&lt;br&gt;• Receipt.tsx&lt;br&gt;• Facility.tsx&lt;br&gt;• Reviews.tsx&lt;br&gt;• Packages.tsx (M-12)&lt;br&gt;&lt;i&gt;Cơ sở thu mua&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=125;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="780" y="62" width="235" height="225" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_staff" value="&lt;b&gt;pages::staff&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(9)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Home.tsx&lt;br&gt;• AiReview.tsx, Dataset.tsx&lt;br&gt;• Applications.tsx&lt;br&gt;• Complaints.tsx&lt;br&gt;• Accounts.tsx&lt;br&gt;• BlogEditor.tsx&lt;br&gt;• EcoFacts.tsx, Gifts.tsx&lt;br&gt;&lt;i&gt;Nhân viên vận hành&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=115;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="1035" y="62" width="250" height="225" as="geometry"/>
+        </mxCell>
+        <mxCell id="pages_admin" value="&lt;b&gt;pages::admin&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(13)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Home, Reports, StaffAccounts&lt;br&gt;• Permissions, BlogReview&lt;br&gt;• Categories, Policy&lt;br&gt;• Gamification, Leaderboard&lt;br&gt;• Fees, Reconciliation&lt;br&gt;• AccountProfile, AccountPassword&lt;br&gt;&lt;i&gt;Quản trị hệ thống&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=125;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#8BCB9F;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_pages">
+          <mxGeometry x="1305" y="62" width="275" height="225" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_components" value="&lt;b&gt;«package» components&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(src/components/ — 27 files: 26 TSX + 1 CSS — UI, Layout &amp;amp; Console)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=220;tabHeight=26;tabPosition=left;html=1;whiteSpace=wrap;container=1;collapsible=0;verticalAlign=top;align=left;spacingTop=30;spacingLeft=14;fillColor=#ECFEFF;strokeColor=#0E7490;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="180" y="715" width="1320" height="255" as="geometry"/>
+        </mxCell>
+        <mxCell id="comp_layout" value="&lt;b&gt;components::layout&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(7)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Layout.tsx, AuthLayout.tsx&lt;br&gt;• Navbar.tsx, MobileNav.tsx, Footer.tsx&lt;br&gt;• RequireRole.tsx (Route RBAC Guard)&lt;br&gt;• Portal.tsx (UI primitives dùng chung:&lt;br&gt;&amp;nbsp;&amp;nbsp;PageHead, Card, Badge, Table, Stat...)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=155;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#67E8F9;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_components">
+          <mxGeometry x="20" y="62" width="350" height="175" as="geometry"/>
+        </mxCell>
+        <mxCell id="comp_shared" value="&lt;b&gt;components::shared&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(17)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;&lt;i&gt;Auth &amp;amp; Tài khoản:&lt;/i&gt; AuthForm, UserAvatar, AvatarCropper, ConfirmLogoutDialog&lt;br&gt;&lt;i&gt;Bản đồ &amp;amp; Cơ sở:&lt;/i&gt; LeafletRecyclerMap, LocationPinPickerMap, FacilityPhotoCard&lt;br&gt;&lt;i&gt;Nghiệp vụ &amp;amp; Gamification:&lt;/i&gt; HandoverRequestModal, VietQrCheckoutModal,&lt;br&gt;CheckIn, Leaderboard, BlogReadingReward, VirtualTreeFab&lt;br&gt;&lt;i&gt;Controls:&lt;/i&gt; SearchFilterBar, PaginationBar, ShinyText (.tsx + .css)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=155;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#67E8F9;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_components">
+          <mxGeometry x="390" y="62" width="500" height="175" as="geometry"/>
+        </mxCell>
+        <mxCell id="comp_admin" value="&lt;b&gt;components::admin&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(3)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Shell.tsx (AdminShell cho&lt;br&gt;&amp;nbsp;&amp;nbsp;Admin, Staff &amp;amp; Recycler)&lt;br&gt;• ui.tsx (PageHead, StatRow,&lt;br&gt;&amp;nbsp;&amp;nbsp;Stat, Table, Field, Empty)&lt;br&gt;• PlatformPoliciesTab.tsx&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=145;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#67E8F9;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_components">
+          <mxGeometry x="965" y="62" width="335" height="175" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_comp_admin_shared" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=9;html=1;strokeColor=#0E7490;fontColor=#0E7490;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0;exitY=0.55;exitDx=0;exitDy=0;entryX=1;entryY=0.55;entryDx=0;entryDy=0;" edge="1" parent="pkg_components" source="comp_admin" target="comp_shared">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_hooks" value="&lt;b&gt;«package» hooks&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(1)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;(src/hooks/)&lt;br&gt;&lt;br&gt;• useDebouncedValue.ts&lt;br&gt;&lt;i&gt;Trì hoãn tìm kiếm / lọc&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=145;tabHeight=24;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=12;fillColor=#F0FDFA;strokeColor=#0F766E;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1540" y="765" width="240" height="150" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_lib" value="&lt;b&gt;«package» lib&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(src/lib/ — 20 modules API Client, State &amp;amp; Tiện ích)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=180;tabHeight=26;tabPosition=left;html=1;whiteSpace=wrap;container=1;collapsible=0;verticalAlign=top;align=left;spacingTop=30;spacingLeft=14;fillColor=#EEF4FF;strokeColor=#4A77D4;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="180" y="1060" width="1110" height="245" as="geometry"/>
+        </mxCell>
+        <mxCell id="lib_core" value="&lt;b&gt;lib::core &amp;amp; auth&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(5)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• api.ts (apiRequest, Auto-Host,&lt;br&gt;&amp;nbsp;&amp;nbsp;Single-Flight Refresh)&lt;br&gt;• session.ts (useSession, RBAC)&lt;br&gt;• authApi.ts, popupAuth.ts&lt;br&gt;• hydration.ts (SSR guard)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=125;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#9DB8F2;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_lib">
+          <mxGeometry x="20" y="62" width="260" height="165" as="geometry"/>
+        </mxCell>
+        <mxCell id="lib_ai_map" value="&lt;b&gt;lib::ai &amp;amp; geospatial&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(5)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• wasteScanApi.ts&lt;br&gt;• aiCurationApi.ts&lt;br&gt;• recyclerDiscoveryApi.ts&lt;br&gt;• geocodingApi.ts&lt;br&gt;• vietnamMapSovereignty.ts&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=135;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#9DB8F2;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_lib">
+          <mxGeometry x="295" y="62" width="250" height="165" as="geometry"/>
+        </mxCell>
+        <mxCell id="lib_workflow" value="&lt;b&gt;lib::workflow &amp;amp; chat&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(4)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• recyclerWorkflowApi.ts&lt;br&gt;• chatApi.ts (REST + SignalR)&lt;br&gt;• servicePackageApi.ts (VietQR)&lt;br&gt;• reviewComplaintApi.ts&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=140;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#9DB8F2;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_lib">
+          <mxGeometry x="560" y="62" width="265" height="165" as="geometry"/>
+        </mxCell>
+        <mxCell id="lib_content" value="&lt;b&gt;lib::content &amp;amp; gov&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(6)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• blogApi.ts&lt;br&gt;• gamificationApi.ts, virtualTree.ts&lt;br&gt;• notificationsApi.ts&lt;br&gt;• policyApi.ts&lt;br&gt;• governanceApi.ts&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=130;tabHeight=20;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=6;spacingLeft=10;fillColor=#FFFFFF;strokeColor=#9DB8F2;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="pkg_lib">
+          <mxGeometry x="840" y="62" width="250" height="165" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_data" value="&lt;b&gt;«package» data&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(src/data/ — 12 modules)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;&lt;i&gt;Điều hướng &amp;amp; Phân quyền:&lt;/i&gt; nav.ts, portal.ts&lt;br&gt;&lt;i&gt;Nghiệp vụ &amp;amp; Bản đồ:&lt;/i&gt; waste.ts, scanner.ts,&lt;br&gt;map.ts, handover.ts, feedback.ts&lt;br&gt;&lt;i&gt;Điểm thưởng &amp;amp; Vận hành:&lt;/i&gt; checkin.ts,&lt;br&gt;rewards.ts, insights.ts, cashflow.ts, ops.ts&lt;br&gt;&lt;br&gt;&lt;i&gt;Nội dung tĩnh &amp;amp; Dự phòng khi chạy Offline/SSR&lt;/i&gt;&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=175;tabHeight=26;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=10;spacingLeft=14;fillColor=#FFF8E7;strokeColor=#D4A037;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1430" y="1060" width="350" height="245" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_npm" value="&lt;b&gt;«external» npm_libraries&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(package.json)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• react &amp;amp; react-dom (^19.0.0)&lt;br&gt;• react-router-dom (^7.0.0) · lucide-react (^1.70.0)&lt;br&gt;• leaflet (^1.9.4 — CARTO Voyager / OSM Map)&lt;br&gt;• @microsoft/signalr (^10.0.11 — WebSocket Client)&lt;br&gt;• tailwindcss v4 · vite v8 · typescript (^5.7.0)&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=205;tabHeight=24;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=14;fillColor=#F2F4F7;strokeColor=#64748B;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="180" y="1390" width="560" height="155" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="pkg_backend" value="&lt;b&gt;«external» backend_services&lt;/b&gt; &lt;font color=&quot;#5A626E&quot;&gt;(Vite Proxy /api, /hubs)&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• EcoLink Core Business API (.NET WebApi — /api/v1/*)&lt;br&gt;• SignalR Real-Time Hubs (/hubs/* — Chat &amp;amp; Notifications)&lt;br&gt;• AI Waste Classification &amp;amp; Geocoding Proxy&lt;/font&gt;" style="shape=folder;fontStyle=0;tabWidth=220;tabHeight=24;tabPosition=left;html=1;boundedLbl=1;whiteSpace=wrap;verticalAlign=top;align=left;spacingTop=8;spacingLeft=14;fillColor=#F3EEFF;strokeColor=#7C3AED;strokeWidth=1.5;fontColor=#1B1F24;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="780" y="1390" width="510" height="155" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="legend" value="&lt;b&gt;Chú giải ký hiệu UML&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot; color=&quot;#334155&quot;&gt;• Hộp có tai góc trên trái: UML Package (&lt;b&gt;«package»&lt;/b&gt;)&lt;br&gt;• Mũi tên nét đứt (&lt;b&gt;- - - &amp;gt;&lt;/b&gt;): Phụ thuộc gói (&lt;b&gt;«use»&lt;/b&gt;, &lt;b&gt;«import»&lt;/b&gt;)&lt;br&gt;• Xanh lá: Khởi tạo, định tuyến &amp;amp; màn hình (app, pages)&lt;br&gt;• Xanh ngọc: Giao diện dùng chung &amp;amp; hooks (components, hooks)&lt;br&gt;• Xanh dương / Vàng: Dịch vụ API (lib) &amp;amp; Dữ liệu tĩnh (data)&lt;br&gt;• Xám / Tím: Thư viện ngoài (npm) &amp;amp; Dịch vụ Backend&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacing=10;fillColor=#FFFFFF;strokeColor=#CBD5E1;fontColor=#1B1F24;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1430" y="1390" width="350" height="155" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_app_pages" value="«import» lazy" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#3D8B5B;fontColor=#2E6B46;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0.0852;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_app" target="pkg_pages">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_app_layout" value="«use»&lt;br&gt;Shell &amp;amp; Layout" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#0E7490;fontColor=#0E7490;defaultLabelBackgroundColor=page;labelPlacement=auto;jumpStyle=arc;jumpSize=10;exitX=0;exitY=0.72;exitDx=0;exitDy=0;entryX=0;entryY=0.30;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_app" target="pkg_components">
+          <mxGeometry x="-0.4" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="134" y="207"/>
+              <mxPoint x="134" y="792"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_app_lib" value="«use»&lt;br&gt;session" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#4A77D4;fontColor=#3B5FA8;defaultLabelBackgroundColor=page;labelPlacement=auto;jumpStyle=arc;jumpSize=10;exitX=0;exitY=0.32;exitDx=0;exitDy=0;entryX=0;entryY=0.68;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_app" target="pkg_lib">
+          <mxGeometry x="-0.15" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="40" y="145"/>
+              <mxPoint x="40" y="1227"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_pages_comp" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#0E7490;fontColor=#0E7490;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.3625;exitY=1;exitDx=0;exitDy=0;entryX=0.4394;entryY=0.102;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_pages" target="pkg_components">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_admin_comp" value="«use» Admin UI" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#0E7490;fontColor=#0E7490;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.18;exitY=1;exitDx=0;exitDy=0;entryX=0.72;entryY=0.1143;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pages_admin" target="comp_admin">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1535" y="672"/>
+              <mxPoint x="1386" y="672"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_pages_hooks" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#0F766E;fontColor=#0F766E;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.925;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_pages" target="pkg_hooks">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_pages_lib" value="«use»&lt;br&gt;API &amp;amp; session" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#4A77D4;fontColor=#3B5FA8;defaultLabelBackgroundColor=page;labelPlacement=auto;jumpStyle=arc;jumpSize=10;exitX=0;exitY=0.65;exitDx=0;exitDy=0;entryX=0;entryY=0.28;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_pages" target="pkg_lib">
+          <mxGeometry x="0.1" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="88" y="523"/>
+              <mxPoint x="88" y="1129"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_pages_data" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#B4811F;fontColor=#9A6D14;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=1;exitY=0.65;exitDx=0;exitDy=0;entryX=1;entryY=0.50;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_pages" target="pkg_data">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1835" y="523"/>
+              <mxPoint x="1835" y="1183"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_comp_lib" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#4A77D4;fontColor=#3B5FA8;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.4205;exitY=1;exitDx=0;exitDy=0;entryX=0.50;entryY=0.1061;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_components" target="pkg_lib">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_comp_data" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#B4811F;fontColor=#9A6D14;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.975;exitY=1;exitDx=0;exitDy=0;entryX=0.1057;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_components" target="pkg_data">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_lib_data" value="«use» fallback" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#B4811F;fontColor=#9A6D14;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=1;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.35;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_lib" target="pkg_data">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_data_lib" value="«import» Role type" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#4A77D4;fontColor=#3B5FA8;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0;exitY=0.72;exitDx=0;exitDy=0;entryX=1;entryY=0.72;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_data" target="pkg_lib">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_comp_npm" value="«use»&lt;br&gt;React, Leaflet" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#64748B;fontColor=#475569;defaultLabelBackgroundColor=page;labelPlacement=auto;jumpStyle=arc;jumpSize=10;exitX=0;exitY=0.72;exitDx=0;exitDy=0;entryX=0;entryY=0.50;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_components" target="pkg_npm">
+          <mxGeometry x="0.48" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="134" y="899"/>
+              <mxPoint x="134" y="1468"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_lib_npm" value="«use» SignalR, Leaflet" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#64748B;fontColor=#475569;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.2523;exitY=1;exitDx=0;exitDy=0;entryX=0.50;entryY=0.1548;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_lib" target="pkg_npm">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e_lib_backend" value="«use» REST / SignalR" style="edgeStyle=orthogonalEdgeStyle;rounded=1;dashed=1;dashPattern=6 4;endArrow=open;endSize=10;html=1;strokeColor=#7C3AED;fontColor=#6D28D9;defaultLabelBackgroundColor=page;labelPlacement=auto;exitX=0.7703;exitY=1;exitDx=0;exitDy=0;entryX=0.50;entryY=0.1548;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="pkg_lib" target="pkg_backend">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
