@@ -45,6 +45,8 @@ export interface BackendUserInfoDto {
   role: string
   status: string
   isGoogleAuth: boolean
+  currentTier?: string
+  isAdFree?: boolean
   currentGreenPoints: number
   treeLevel: number
   totalRecycledKg: number
@@ -208,6 +210,8 @@ function persistBackendAuth(dto: BackendAuthResponseDto, fallbackEmail?: string)
     avatarUrl: user?.avatarUrl ?? null,
     status: user?.status ?? "Active",
     isGoogleAuth: user?.isGoogleAuth ?? false,
+    ...(typeof user?.currentTier === "string" ? { currentTier: user.currentTier } : {}),
+    ...(typeof user?.isAdFree === "boolean" ? { isAdFree: user.isAdFree } : {}),
     currentGreenPoints: user?.currentGreenPoints ?? 0,
     treeLevel: user?.treeLevel ?? 1,
     totalRecycledKg: user?.totalRecycledKg ?? 0,
@@ -273,9 +277,12 @@ export async function loginWithCredentials(
       (acc) => acc.username === lower || acc.email === lower,
     )
     if (matchedSeeded && (password === matchedSeeded.password || password === "123")) {
+      const isVip = matchedSeeded.username === "citizen_vip" || matchedSeeded.username === "recycler_pro"
       signIn(matchedSeeded.displayName, matchedSeeded.role, {
         username: matchedSeeded.username,
         email: matchedSeeded.email,
+        currentTier: isVip ? "Premium" : "Basic",
+        isAdFree: isVip,
         fromBackend: false,
       })
       return {
@@ -284,6 +291,8 @@ export async function loginWithCredentials(
           role: matchedSeeded.role,
           username: matchedSeeded.username,
           email: matchedSeeded.email,
+          currentTier: isVip ? "Premium" : "Basic",
+          isAdFree: isVip,
           fromBackend: false,
         },
         role: matchedSeeded.role,

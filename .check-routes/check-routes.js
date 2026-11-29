@@ -1,13 +1,13 @@
-import { C as signIn, O as useSession, T as syncSessionState, d as ROLE_LABEL, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, u as ROLE_HOME, w as signOut } from "./assets/api-EEdo2tj_.js";
+import { C as signIn, O as useSession, T as syncSessionState, d as ROLE_LABEL, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, u as ROLE_HOME, w as signOut } from "./assets/api-B70m5qHb.js";
 import { r as isSsrSmokeTest } from "./assets/hydration-DFDh5R3l.js";
-import { r as openAuthPopup } from "./assets/popupAuth-BBAIKi8j.js";
-import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-Dx7ZlDpO.js";
-import { _ as useEntitlements } from "./assets/servicePackageApi-W2U1_X2o.js";
+import { r as openAuthPopup } from "./assets/popupAuth-CRNAJgBX.js";
+import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-BwC4eyNz.js";
+import { _ as useEntitlements } from "./assets/servicePackageApi-Be-_Z4pQ.js";
 import { t as ConfirmLogoutDialog } from "./assets/ConfirmLogoutDialog-BCtW4PUy.js";
 import { t as UserAvatar } from "./assets/UserAvatar-Dhp9LzfI.js";
-import { m as fetchMyVirtualTree } from "./assets/gamificationApi-BAUfIACF.js";
+import { g as fetchMyVirtualTree } from "./assets/gamificationApi-BbgdZwwJ.js";
 import { c as getTreeAvatarImgClass, d as saveLiveTreePreview, i as getDefaultFrameForStage, l as readLiveTreePreview, o as getFrameSrc, r as clearLiveTreePreview, s as getStageName, u as readStoredTreePreview } from "./assets/virtualTree-mfjB_c6E.js";
-import { a as fetchCurrentUserProfile } from "./assets/authApi-Ck5l83tX.js";
+import { a as fetchCurrentUserProfile } from "./assets/authApi-D1xB9BjD.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
@@ -2157,60 +2157,60 @@ function RequireRole({ roles, children }) {
 *  đồng bộ, `lazy` chưa resolve sẽ render ra fallback nên phải nạp trước. */
 var loaders = {
 	Home: () => import("./assets/Home-BkvgQn6v.js"),
-	Blog: () => import("./assets/Blog-Dxzsiara.js"),
-	BlogDetail: () => import("./assets/BlogDetail-7vivNE-F.js"),
-	Rewards: () => import("./assets/Rewards-CCqM-Ef3.js"),
-	LeaderboardPage: () => import("./assets/Leaderboard-CqlnkWqv.js"),
-	Scanner: () => import("./assets/Scanner-BdIgLqAH.js"),
-	MapPage: () => import("./assets/MapPage-B5TTiKmD.js"),
-	Feedback: () => import("./assets/Feedback-BcHsp_yL.js"),
-	Guidance: () => import("./assets/Guidance-DViGmGuA.js"),
-	Waste: () => import("./assets/Waste-DRWY-MIr.js"),
-	Chat: () => import("./assets/Chat-DFwrGLIh.js"),
-	JoinRecycler: () => import("./assets/JoinRecycler-BEvE3swk.js"),
-	ResetPassword: () => import("./assets/ResetPassword-ChnsvxWz.js"),
-	Terms: () => import("./assets/Terms-DA6v1TTn.js"),
-	EcoFactsPage: () => import("./assets/EcoFactsPage-BbfIzBPD.js"),
-	Login: () => import("./assets/Login-DMBsv_tR.js"),
-	Register: () => import("./assets/Register-XY1mOKAy.js"),
-	Logout: () => import("./assets/Logout-94GKkFXl.js"),
+	Blog: () => import("./assets/Blog-DcZLZtmG.js"),
+	BlogDetail: () => import("./assets/BlogDetail-B4LDw3Ek.js"),
+	Rewards: () => import("./assets/Rewards-CMKSPC_o.js"),
+	LeaderboardPage: () => import("./assets/Leaderboard-fhVUW6qM.js"),
+	Scanner: () => import("./assets/Scanner-BGDQqV6U.js"),
+	MapPage: () => import("./assets/MapPage-DWk7BMvc.js"),
+	Feedback: () => import("./assets/Feedback-HRM8CXVf.js"),
+	Guidance: () => import("./assets/Guidance-B1SAGIeb.js"),
+	Waste: () => import("./assets/Waste-u4v1-yON.js"),
+	Chat: () => import("./assets/Chat-kS52LDMp.js"),
+	JoinRecycler: () => import("./assets/JoinRecycler-CLlZQW-6.js"),
+	ResetPassword: () => import("./assets/ResetPassword-DxSglyOu.js"),
+	Terms: () => import("./assets/Terms-C3JsX7Kg.js"),
+	EcoFactsPage: () => import("./assets/EcoFactsPage-BO3G4hpz.js"),
+	Login: () => import("./assets/Login-BxbTq4gB.js"),
+	Register: () => import("./assets/Register-sO9QnvFp.js"),
+	Logout: () => import("./assets/Logout-BzA0XLtM.js"),
 	NotFound: () => import("./assets/NotFound-Cuzh8QZo.js"),
-	Profile: () => import("./assets/Profile-BSkLcs0A.js"),
-	Notifications: () => import("./assets/Notifications-BH3Kvcm6.js"),
-	Password: () => import("./assets/Password-DRAJeet9.js"),
-	Receipt: () => import("./assets/Receipt-Cvssb_uZ.js"),
-	Payout: () => import("./assets/Payout-BU2uiyXc.js"),
-	Transactions: () => import("./assets/Transactions-BvV8xaW0.js"),
-	Gamification: () => import("./assets/Gamification-W5brSTfE.js"),
-	RecyclerHome: () => import("./assets/Home-CY4Xwruj.js"),
-	RecyclerFacility: () => import("./assets/Facility-C8xfTQle.js"),
-	RecyclerReviews: () => import("./assets/Reviews-DcFwM5_N.js"),
-	RecyclerPackages: () => import("./assets/Packages-CsmGGPFv.js"),
-	Requests: () => import("./assets/Requests-DL9zFqdE.js"),
-	Catalog: () => import("./assets/Catalog-aJ7oov1K.js"),
-	RecyclerReceipt: () => import("./assets/Receipt-vd9d6uto.js"),
-	StaffHome: () => import("./assets/Home-CRG_9cWi.js"),
-	AiReview: () => import("./assets/AiReview-DNZWrBgg.js"),
-	Dataset: () => import("./assets/Dataset-CjBhTbvy.js"),
-	Applications: () => import("./assets/Applications-BYUqhZsl.js"),
-	Complaints: () => import("./assets/Complaints-CuL9wRiE.js"),
-	Accounts: () => import("./assets/Accounts-BDbUW3f0.js"),
-	BlogEditor: () => import("./assets/BlogEditor-WRUJIUpm.js"),
-	EcoFacts: () => import("./assets/EcoFacts-CXrldkOI.js"),
-	Gifts: () => import("./assets/Gifts-COWvzZ4O.js"),
-	AdminHome: () => import("./assets/Home-IFm89_eO.js"),
-	Reports: () => import("./assets/Reports-Csf2rh_G.js"),
-	StaffAccounts: () => import("./assets/StaffAccounts-BimW__QO.js"),
-	Permissions: () => import("./assets/Permissions-D_ve80gg.js"),
-	BlogReview: () => import("./assets/BlogReview-qPQ_j1HB.js"),
-	Categories: () => import("./assets/Categories-Bhsnpz9t.js"),
-	Policy: () => import("./assets/Policy-9ixQnzHn.js"),
-	GamificationConfig: () => import("./assets/Gamification-6GBTGSvg.js"),
-	LeaderboardConfig: () => import("./assets/Leaderboard-DdQE9njx.js"),
-	Fees: () => import("./assets/Fees-Cp1_Yzpl.js"),
-	Reconciliation: () => import("./assets/Reconciliation-C51Lcc7o.js"),
-	AccountProfile: () => import("./assets/AccountProfile-s68ozxAq.js"),
-	AccountPassword: () => import("./assets/AccountPassword-Cik13BJz.js")
+	Profile: () => import("./assets/Profile-BHO56Hav.js"),
+	Notifications: () => import("./assets/Notifications-CKeJVJzG.js"),
+	Password: () => import("./assets/Password-SFodwuJO.js"),
+	Receipt: () => import("./assets/Receipt-P86vr7zo.js"),
+	Payout: () => import("./assets/Payout-SxPTp_aT.js"),
+	Transactions: () => import("./assets/Transactions-Bgb4eVDw.js"),
+	Gamification: () => import("./assets/Gamification-COdm-Pg6.js"),
+	RecyclerHome: () => import("./assets/Home-Di7afcA7.js"),
+	RecyclerFacility: () => import("./assets/Facility-SQDxRg1d.js"),
+	RecyclerReviews: () => import("./assets/Reviews-z9_KIeLV.js"),
+	RecyclerPackages: () => import("./assets/Packages-BUxryzru.js"),
+	Requests: () => import("./assets/Requests-B7eTCcMM.js"),
+	Catalog: () => import("./assets/Catalog-DnSD-iqB.js"),
+	RecyclerReceipt: () => import("./assets/Receipt-gEm7mbuU.js"),
+	StaffHome: () => import("./assets/Home-BA-SXnfv.js"),
+	AiReview: () => import("./assets/AiReview-BX03v_SD.js"),
+	Dataset: () => import("./assets/Dataset-DI9vSky-.js"),
+	Applications: () => import("./assets/Applications-faAdGLY7.js"),
+	Complaints: () => import("./assets/Complaints-zi6x4skg.js"),
+	Accounts: () => import("./assets/Accounts-CjfMPQLc.js"),
+	BlogEditor: () => import("./assets/BlogEditor-DsiPfXnB.js"),
+	EcoFacts: () => import("./assets/EcoFacts-tLyFg2b9.js"),
+	Gifts: () => import("./assets/Gifts-CH8iMB34.js"),
+	AdminHome: () => import("./assets/Home-opiOCs0b.js"),
+	Reports: () => import("./assets/Reports-Dqw-PNpi.js"),
+	StaffAccounts: () => import("./assets/StaffAccounts-BprIb0zW.js"),
+	Permissions: () => import("./assets/Permissions-C0m19ODB.js"),
+	BlogReview: () => import("./assets/BlogReview-CyktaEit.js"),
+	Categories: () => import("./assets/Categories-DdS0AEca.js"),
+	Policy: () => import("./assets/Policy-DqhkQ11H.js"),
+	GamificationConfig: () => import("./assets/Gamification-BdPOcd8P.js"),
+	LeaderboardConfig: () => import("./assets/Leaderboard-n6dUf6lW.js"),
+	Fees: () => import("./assets/Fees-EMjdoV08.js"),
+	Reconciliation: () => import("./assets/Reconciliation-BeY5_0uN.js"),
+	AccountProfile: () => import("./assets/AccountProfile-BAfBOD9N.js"),
+	AccountPassword: () => import("./assets/AccountPassword-DBArcJUe.js")
 };
 var PAGES = Object.fromEntries(Object.keys(loaders).map((name) => [name, lazy(loaders[name])]));
 function preloadPages() {
