@@ -2023,9 +2023,7 @@ function CitizenReviewsCarousel({
         {reviews.map((rv) => (
           <li
             key={rv.reviewId}
-            className={`${
-              reviews.length > 1 ? "w-[88%]" : "w-full"
-            } flex shrink-0 snap-start flex-col rounded-xl border border-line-soft bg-white p-3 text-sm leading-6 shadow-[0_1px_2px_rgba(15,31,21,0.03)]`}
+            className="flex w-full shrink-0 snap-start flex-col rounded-xl border border-line-soft bg-white p-3 text-sm leading-6 shadow-[0_1px_2px_rgba(15,31,21,0.03)]"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 font-semibold text-ink">
