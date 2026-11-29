@@ -14,11 +14,13 @@ import {
 import { VND, WASTES } from "@/data/waste"
 import { isSsrSmokeTest } from "@/lib/hydration"
 import {
+  isOwnCollectionPartner,
   LOCATION_PRESETS,
   searchNearbyRecyclers,
   type CollectionPartnerDto,
 } from "@/lib/recyclerDiscoveryApi"
 import { createHandoverOrder } from "@/lib/recyclerWorkflowApi"
+import { useSession } from "@/lib/session"
 import { fetchWasteCategories, type WasteCategoryItemDto } from "@/lib/wasteScanApi"
 
 const WASTE_TO_CAT: Record<string, string> = {
@@ -70,6 +72,7 @@ export default function HandoverRequestModal({
   initialWaste = "",
   onCreated,
 }: HandoverRequestModalProps) {
+  const session = useSession()
   const [dynamicCategories, setDynamicCategories] = useState<WasteCategoryItemDto[] | null>(null)
   const availableWastes =
     dynamicCategories !== null
@@ -154,7 +157,7 @@ export default function HandoverRequestModal({
     void searchNearbyRecyclers({ lat: pickupLat, lng: pickupLng, radiusKm: 50 })
       .then((res) => {
         if (!active) return
-        const items = res.data?.items ?? []
+        const items = (res.data?.items ?? []).filter((p) => !isOwnCollectionPartner(p.id, session))
         if (items.length > 0) {
           setPartners(items)
           if (!initialPartnerId) {
@@ -221,6 +224,10 @@ export default function HandoverRequestModal({
     }
     if (cleanAddr.length > 255) {
       setErr("Mô tả điểm hẹn không được vượt quá 255 ký tự.")
+      return
+    }
+    if (isOwnCollectionPartner(selectedPartnerId || initialPartnerId, session)) {
+      setErr("Không thể tạo yêu cầu bàn giao với cơ sở thu mua của chính bạn.")
       return
     }
 

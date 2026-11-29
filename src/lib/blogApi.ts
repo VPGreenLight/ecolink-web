@@ -5,7 +5,10 @@
  *  - Admin (A-09): GET /api/v1/admin/blogs/pending, GET /api/v1/admin/blogs/{id}, PATCH /api/v1/admin/blogs/{id}/review
  */
 
+import { useEffect, useState } from "react"
 import { apiRequest, type ApiResponse } from "@/lib/api"
+import { addSpendPoints } from "@/data/rewards"
+import { isSsrSmokeTest } from "@/lib/hydration"
 
 export interface BlogAuthorDto {
   id: string
@@ -230,4 +233,133 @@ export function reviewAdminBlog(
       feedback: payload.feedback ?? "",
     }),
   })
+}
+
+// ============================================================
+// Tiến độ đọc & nhận thưởng Blog (đồng bộ giữa Navbar, MobileNav, /blog và /blog/:slug)
+// ============================================================
+
+export const BLOG_REWARD_POINTS = 10
+export const BLOG_READ_STORAGE_KEY = "ecolink:blog-read-v1"
+export const BLOG_READ_CHANGE_EVENT = "ecolink:blog-read-change"
+
+export interface BlogReadState {
+  progress: number
+  claimed: boolean
+}
+
+let cachedPublishedSlugs: string[] | null = null
+let inflightSlugsPromise: Promise<string[]> | null = null
+
+export function readAllBlogReadStates(): Record<string, BlogReadState> {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = localStorage.getItem(BLOG_READ_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, Partial<BlogReadState>>
+    const clean: Record<string, BlogReadState> = {}
+    for (const [slug, item] of Object.entries(parsed)) {
+      const progress =
+        typeof item?.progress === "number" && Number.isFinite(item.progress)
+          ? Math.min(1, Math.max(0, item.progress))
+          : 0
+      clean[slug] = { progress, claimed: Boolean(item?.claimed) }
+    }
+    return clean
+  } catch {
+    return {}
+  }
+}
+
+export function getBlogReadState(slug: string): BlogReadState {
+  return readAllBlogReadStates()[slug] ?? { progress: 0, claimed: false }
+}
+
+export function saveBlogReadState(slug: string, state: BlogReadState): void {
+  if (typeof window === "undefined" || !slug) return
+  try {
+    const all = readAllBlogReadStates()
+    all[slug] = state
+    localStorage.setItem(BLOG_READ_STORAGE_KEY, JSON.stringify(all))
+    window.dispatchEvent(new Event(BLOG_READ_CHANGE_EVENT))
+  } catch {}
+}
+
+export function claimBlogReadingReward(slug: string, points = BLOG_REWARD_POINTS): boolean {
+  if (!slug) return false
+  const current = getBlogReadState(slug)
+  if (current.claimed || current.progress < 1) return false
+  addSpendPoints(points)
+  saveBlogReadState(slug, { progress: 1, claimed: true })
+  return true
+}
+
+export function syncPublishedBlogSlugs(slugs: string[]): void {
+  const unique = Array.from(new Set(slugs.filter(Boolean)))
+  if (
+    cachedPublishedSlugs &&
+    cachedPublishedSlugs.length === unique.length &&
+    cachedPublishedSlugs.every((s, idx) => s === unique[idx])
+  ) {
+    return
+  }
+  cachedPublishedSlugs = unique
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(BLOG_READ_CHANGE_EVENT))
+  }
+}
+
+async function loadPublishedBlogSlugs(): Promise<string[]> {
+  if (cachedPublishedSlugs !== null) return cachedPublishedSlugs
+  if (inflightSlugsPromise) return inflightSlugsPromise
+  inflightSlugsPromise = fetchPublishedBlogs({ pageSize: 50 })
+    .then((res) => {
+      const slugs = (res.data?.items ?? []).map((p) => p.slug).filter(Boolean)
+      cachedPublishedSlugs = slugs
+      return slugs
+    })
+    .catch(() => [])
+    .finally(() => {
+      inflightSlugsPromise = null
+    })
+  return inflightSlugsPromise
+}
+
+export function useHasUnclaimedBlogReward(): boolean {
+  const [hasUnclaimed, setHasUnclaimed] = useState(false)
+
+  useEffect(() => {
+    if (isSsrSmokeTest() || typeof window === "undefined") return
+    let active = true
+
+    const recompute = () => {
+      if (!active || !cachedPublishedSlugs || cachedPublishedSlugs.length === 0) {
+        if (active) setHasUnclaimed(false)
+        return
+      }
+      const states = readAllBlogReadStates()
+      setHasUnclaimed(cachedPublishedSlugs.some((slug) => !states[slug]?.claimed))
+    }
+
+    if (cachedPublishedSlugs !== null) {
+      recompute()
+    } else {
+      void loadPublishedBlogSlugs().then(() => {
+        recompute()
+      })
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === BLOG_READ_STORAGE_KEY) recompute()
+    }
+    window.addEventListener(BLOG_READ_CHANGE_EVENT, recompute)
+    window.addEventListener("storage", onStorage)
+    return () => {
+      active = false
+      window.removeEventListener(BLOG_READ_CHANGE_EVENT, recompute)
+      window.removeEventListener("storage", onStorage)
+    }
+  }, [])
+
+  return hasUnclaimed
 }

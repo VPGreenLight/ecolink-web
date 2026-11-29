@@ -5,19 +5,18 @@ import type {
   RefObject,
 } from "react"
 import { BookOpen, Check } from "lucide-react"
-import { addSpendPoints } from "@/data/rewards"
+import {
+  BLOG_REWARD_POINTS,
+  claimBlogReadingReward,
+  getBlogReadState,
+  saveBlogReadState,
+} from "@/lib/blogApi"
 
-const REWARD_POINTS = 10
-const STORAGE_KEY = "ecolink:blog-read-v1"
+const REWARD_POINTS = BLOG_REWARD_POINTS
 const FAB_POS_KEY = "ecolink:blog-reward-fab-pos-v1"
 const DRAG_THRESHOLD_PX = 6
 const RING_RADIUS = 22.75
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
-
-interface ReadState {
-  progress: number
-  claimed: boolean
-}
 
 interface RatioPos {
   rx: number
@@ -31,33 +30,6 @@ interface DragOrigin {
   startX: number
   startY: number
   moved: boolean
-}
-
-function readState(slug: string): ReadState {
-  if (typeof window === "undefined") return { progress: 0, claimed: false }
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { progress: 0, claimed: false }
-    const parsed = JSON.parse(raw) as Record<string, Partial<ReadState>>
-    const item = parsed[slug]
-    const progress =
-      typeof item?.progress === "number" && Number.isFinite(item.progress)
-        ? Math.min(1, Math.max(0, item.progress))
-        : 0
-    return { progress, claimed: Boolean(item?.claimed) }
-  } catch {
-    return { progress: 0, claimed: false }
-  }
-}
-
-function saveState(slug: string, state: ReadState): void {
-  if (typeof window === "undefined") return
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    const parsed = raw ? (JSON.parse(raw) as Record<string, ReadState>) : {}
-    parsed[slug] = state
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
-  } catch {}
 }
 
 /** Tỷ lệ bài viết đã đi qua khung nhìn: 0 khi còn ở đầu, 1 khi đọc hết đáy. */
@@ -136,7 +108,7 @@ export default function BlogReadingReward({ slug, targetRef }: Props) {
   const suppressClickRef = useRef(false)
 
   useEffect(() => {
-    const stored = readState(slug)
+    const stored = getBlogReadState(slug)
     progressRef.current = stored.progress
     setProgress(stored.progress)
     setClaimed(stored.claimed)
@@ -153,8 +125,8 @@ export default function BlogReadingReward({ slug, targetRef }: Props) {
       if (next <= prev) return
       progressRef.current = next
       setProgress(next)
-      if (Math.round(next * 100) !== Math.round(prev * 100)) {
-        saveState(slug, { progress: next, claimed: false })
+      if ((next >= 1 && prev < 1) || Math.round(next * 100) !== Math.round(prev * 100)) {
+        saveBlogReadState(slug, { progress: next, claimed: false })
       }
     }
     const onScroll = () => {
@@ -276,10 +248,11 @@ export default function BlogReadingReward({ slug, targetRef }: Props) {
       showHint("Đọc hết bài viết để nhận điểm")
       return
     }
-    addSpendPoints(REWARD_POINTS)
-    saveState(slug, { progress: 1, claimed: true })
-    setClaimed(true)
-    showHint(`Đã nhận +${REWARD_POINTS} Điểm Xanh`)
+    saveBlogReadState(slug, { progress: 1, claimed: false })
+    if (claimBlogReadingReward(slug, REWARD_POINTS)) {
+      setClaimed(true)
+      showHint(`Đã nhận +${REWARD_POINTS} Điểm Xanh`)
+    }
   }
 
   const percent = Math.round(progress * 100)
