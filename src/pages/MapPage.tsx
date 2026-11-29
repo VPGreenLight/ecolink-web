@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { BadgeCheck, ChevronDown, Clock, List, Map as MapIcon, MapPin, Navigation, Phone, Search, Tag, User, X } from "lucide-react"
+import { BadgeCheck, ChevronDown, ChevronLeft, ChevronRight, Clock, List, Map as MapIcon, MapPin, Navigation, Phone, Search, Tag, User, X } from "lucide-react"
 import FacilityPhotoCard, { resolveFacilityPhotoSrc } from "@/components/FacilityPhotoCard"
 import ShinyText from "@/components/ShinyText"
 import LeafletRecyclerMap, {
@@ -38,6 +38,7 @@ import {
   fetchRecyclerReviews,
   reportReview,
   type RecyclerReviewsSummaryDto,
+  type TransactionReviewDto,
 } from "@/lib/reviewComplaintApi"
 import { isSsrSmokeTest } from "@/lib/hydration"
 import { maskPhoneForGuest, openAuthPopup } from "@/lib/popupAuth"
@@ -1605,7 +1606,7 @@ function PartnerDetail({
     setReportingReviewId(null)
     setReportReason("")
     setReportErr("")
-    void fetchRecyclerReviews(partner.id, { pageSize: 4 }, controller.signal)
+    void fetchRecyclerReviews(partner.id, { pageSize: 20 }, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted && res.success && res.data) {
           setReviewsSummary(res.data)
@@ -1877,75 +1878,265 @@ function PartnerDetail({
         )}
 
         {reviewsSummary && reviewsSummary.reviews.items.length > 0 ? (
-          <ul className="mt-2 flex flex-col gap-1.5">
-            {reviewsSummary.reviews.items.map((rv) => (
-              <li key={rv.reviewId} className="rounded-lg border border-line-soft bg-white p-2.5 text-sm leading-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-ink">
-                    {rv.reviewerDisplayName} ·{" "}
-                    <span className="text-amber-700">{"★".repeat(rv.ratingStars)}</span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={reportBusyId === rv.reviewId}
-                    onClick={() => openReportForm(rv.reviewId)}
-                    className="inline-flex min-h-10 items-center rounded-md px-2 text-[13px] font-semibold text-muted hover:text-warn hover:underline sm:min-h-9"
-                  >
-                    {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
-                  </button>
-                </div>
-                {rv.comment && <p className="mt-1 text-body">{rv.comment}</p>}
-                {reportingReviewId === rv.reviewId && (
-                  <form
-                    noValidate
-                    onSubmit={(e) => void submitReportReview(e, rv.reviewId)}
-                    className="mt-2 flex flex-col gap-2 rounded-lg border border-warn/30 bg-surface-2 p-2.5"
-                  >
-                    <textarea
-                      rows={2}
-                      value={reportReason}
-                      onChange={(e) => {
-                        setReportReason(e.target.value)
-                        setReportErr("")
-                      }}
-                      placeholder="Nhập lý do báo cáo đánh giá vi phạm (5–500 ký tự)..."
-                      className="input min-h-12 h-auto py-2.5 text-base sm:text-[15px]"
-                    />
-                    {reportErr && (
-                      <p role="alert" className="text-sm leading-6 font-medium text-warn">
-                        {reportErr}
-                      </p>
-                    )}
-                    <div className="flex gap-2">
-                      <button
-                        type="submit"
-                        disabled={reportBusyId === rv.reviewId}
-                        className="btn-primary min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
-                      >
-                        {reportBusyId === rv.reviewId ? "Đang gửi..." : "Gửi báo cáo"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReportingReviewId(null)
-                          setReportErr("")
-                        }}
-                        className="btn-ghost min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
-                      >
-                        Hủy
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </li>
-            ))}
-          </ul>
+          <CitizenReviewsCarousel
+            reviews={reviewsSummary.reviews.items}
+            reportingReviewId={reportingReviewId}
+            reportBusyId={reportBusyId}
+            reportReason={reportReason}
+            reportErr={reportErr}
+            onToggleReport={openReportForm}
+            onReportReasonChange={(val) => {
+              setReportReason(val)
+              setReportErr("")
+            }}
+            onSubmitReport={submitReportReview}
+            onCancelReport={() => {
+              setReportingReviewId(null)
+              setReportErr("")
+            }}
+          />
         ) : (
           <p className="mt-1.5 text-sm leading-6 text-muted">
             Chưa có nhận xét nào hiển thị cho cơ sở này.
           </p>
         )}
       </div>
+    </div>
+  )
+}
+
+function CitizenReviewsCarousel({
+  reviews,
+  reportingReviewId,
+  reportBusyId,
+  reportReason,
+  reportErr,
+  onToggleReport,
+  onReportReasonChange,
+  onSubmitReport,
+  onCancelReport,
+}: {
+  reviews: TransactionReviewDto[]
+  reportingReviewId: string | null
+  reportBusyId: string | null
+  reportReason: string
+  reportErr: string
+  onToggleReport: (reviewId: string) => void
+  onReportReasonChange: (val: string) => void
+  onSubmitReport: (e: FormEvent, reviewId: string) => void
+  onCancelReport: () => void
+}) {
+  const trackRef = useRef<HTMLUListElement | null>(null)
+  const [activeIdx, setActiveIdx] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const firstReviewId = reviews[0]?.reviewId ?? ""
+
+  useEffect(() => {
+    setActiveIdx(0)
+    const track = trackRef.current
+    if (track) track.scrollTo({ left: 0, behavior: "auto" })
+  }, [firstReviewId, reviews.length])
+
+  const scrollToIndex = useCallback(
+    (nextIdx: number) => {
+      const track = trackRef.current
+      if (!track || reviews.length === 0) return
+      const targetIdx = ((nextIdx % reviews.length) + reviews.length) % reviews.length
+      const itemEl = track.children.item(targetIdx) as HTMLElement | null
+      setActiveIdx(targetIdx)
+      if (!itemEl) return
+      const prefersReduced =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      track.scrollTo({
+        left: itemEl.offsetLeft,
+        behavior: prefersReduced ? "auto" : "smooth",
+      })
+    },
+    [reviews.length],
+  )
+
+  const isPaused = paused || reportingReviewId !== null
+  useEffect(() => {
+    if (reviews.length <= 1 || isPaused || typeof window === "undefined") return
+    const timer = window.setInterval(() => {
+      setActiveIdx((prev) => {
+        const next = (prev + 1) % reviews.length
+        const track = trackRef.current
+        const itemEl = track?.children.item(next) as HTMLElement | null
+        if (track && itemEl) {
+          const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          track.scrollTo({
+            left: itemEl.offsetLeft,
+            behavior: prefersReduced ? "auto" : "smooth",
+          })
+        }
+        return next
+      })
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [reviews.length, isPaused])
+
+  const handleTrackScroll = () => {
+    const track = trackRef.current
+    if (!track || reviews.length <= 1) return
+    let nearest = 0
+    let bestDiff = Infinity
+    for (let i = 0; i < track.children.length; i += 1) {
+      const el = track.children.item(i) as HTMLElement | null
+      if (!el) continue
+      const diff = Math.abs(el.offsetLeft - track.scrollLeft)
+      if (diff < bestDiff) {
+        bestDiff = diff
+        nearest = i
+      }
+    }
+    setActiveIdx(nearest)
+  }
+
+  return (
+    <div
+      data-reviews-carousel=""
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "touch") setPaused(true)
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== "touch") setPaused(false)
+      }}
+      onTouchStart={() => setPaused(true)}
+      onTouchEnd={() => setPaused(false)}
+      onTouchCancel={() => setPaused(false)}
+      onFocusCapture={() => setPaused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPaused(false)
+      }}
+      className="mt-2"
+    >
+      <ul
+        ref={trackRef}
+        onScroll={handleTrackScroll}
+        aria-label="Danh sách đánh giá từ người dân"
+        className={`no-scrollbar relative flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 ${
+          reportingReviewId ? "items-start" : "items-stretch"
+        }`}
+      >
+        {reviews.map((rv) => (
+          <li
+            key={rv.reviewId}
+            className={`${
+              reviews.length > 1 ? "w-[88%]" : "w-full"
+            } flex shrink-0 snap-start flex-col rounded-xl border border-line-soft bg-white p-3 text-sm leading-6 shadow-[0_1px_2px_rgba(15,31,21,0.03)]`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 font-semibold text-ink">
+                <span className="break-words">{rv.reviewerDisplayName}</span>{" "}
+                <span className="whitespace-nowrap text-amber-700">
+                  {"★".repeat(rv.ratingStars)}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={reportBusyId === rv.reviewId}
+                onClick={() => onToggleReport(rv.reviewId)}
+                className="inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-muted hover:text-warn hover:underline"
+              >
+                {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
+              </button>
+            </div>
+            {rv.comment && (
+              <p className={`mt-1 text-body ${reportingReviewId === rv.reviewId ? "" : "line-clamp-3"}`}>
+                {rv.comment}
+              </p>
+            )}
+            {reportingReviewId === rv.reviewId && (
+              <form
+                noValidate
+                onSubmit={(e) => onSubmitReport(e, rv.reviewId)}
+                className="mt-2 flex flex-col gap-2 rounded-lg border border-warn/30 bg-surface-2 p-2.5"
+              >
+                <textarea
+                  rows={2}
+                  value={reportReason}
+                  onChange={(e) => onReportReasonChange(e.target.value)}
+                  placeholder="Nhập lý do báo cáo đánh giá vi phạm (5–500 ký tự)..."
+                  className="input min-h-12 h-auto py-2.5 text-base sm:text-[15px]"
+                />
+                {reportErr && (
+                  <p role="alert" className="text-sm leading-6 font-medium text-warn">
+                    {reportErr}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={reportBusyId === rv.reviewId}
+                    className="btn-primary min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
+                  >
+                    {reportBusyId === rv.reviewId ? "Đang gửi..." : "Gửi báo cáo"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelReport}
+                    className="btn-ghost min-h-10 px-3.5 text-sm font-semibold sm:min-h-9"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {reviews.length > 1 && (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          {reviews.length <= 7 ? (
+            <div className="flex items-center gap-1.5">
+              {reviews.map((rv, idx) => (
+                <button
+                  key={rv.reviewId}
+                  type="button"
+                  aria-label={`Xem đánh giá ${idx + 1}/${reviews.length}`}
+                  aria-current={activeIdx === idx ? "true" : undefined}
+                  onClick={() => scrollToIndex(idx)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    activeIdx === idx ? "w-5 bg-brand" : "w-1.5 bg-line hover:bg-muted"
+                  }`}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-line" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-brand transition-all duration-300"
+                style={{ width: `${Math.round(((activeIdx + 1) / reviews.length) * 100)}%` }}
+              />
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-medium text-muted tabular-nums">
+              {activeIdx + 1}/{reviews.length}
+            </span>
+            <button
+              type="button"
+              aria-label="Đánh giá trước"
+              onClick={() => scrollToIndex(activeIdx - 1)}
+              className="grid size-7 place-items-center rounded-full border border-line bg-white text-body transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <ChevronLeft aria-hidden="true" className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Đánh giá tiếp theo"
+              onClick={() => scrollToIndex(activeIdx + 1)}
+              className="grid size-7 place-items-center rounded-full border border-line bg-white text-body transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <ChevronRight aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
