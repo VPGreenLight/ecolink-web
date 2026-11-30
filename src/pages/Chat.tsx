@@ -886,6 +886,24 @@ export default function Chat() {
   // Tham chiếu khung cuộn tin nhắn (cuộn nội bộ trong khung, không kéo trôi window)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const lastScrollSigRef = useRef<string>("")
+  const orderPillsScrollRef = useRef<HTMLDivElement | null>(null)
+
+  // Hỗ trợ lăn chuột (dọc -> ngang) cho dải thẻ đa đơn ở đầu khung chat
+  useEffect(() => {
+    const el = orderPillsScrollRef.current
+    if (!el) return
+    const handleWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (delta === 0) return
+      e.preventDefault()
+      el.scrollLeft += delta
+    }
+    el.addEventListener("wheel", handleWheel, { passive: false })
+    return () => {
+      el.removeEventListener("wheel", handleWheel)
+    }
+  }, [activePartnerGroup?.groupKey, activePartnerGroup?.orders.length])
 
   // Giữ cửa sổ trình duyệt ở đầu trang khi mới điều hướng vào /chat
   useEffect(() => {
@@ -2745,13 +2763,28 @@ export default function Chat() {
           {/* Thanh chuyển đổi đa đơn & tạo đơn mới ngay trong phòng chat */}
           {activePartnerGroup && activePartnerGroup.orders.length > 0 && (
             <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-surface-2/75 px-3 sm:px-4 py-2">
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <div
+                ref={orderPillsScrollRef}
+                onWheel={(e) => {
+                  if (e.defaultPrevented || e.currentTarget.scrollWidth <= e.currentTarget.clientWidth) return
+                  const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+                  if (delta !== 0) {
+                    e.currentTarget.scrollLeft += delta
+                  }
+                }}
+                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+              >
                 {activePartnerGroup.orders.length > 1 && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={(e) => {
+                      e.currentTarget.scrollIntoView({
+                        behavior: "smooth",
+                        block: "nearest",
+                        inline: "nearest",
+                      })
                       setTimelineMode((prev) => (prev === "merged" ? "single" : "merged"))
-                    }
+                    }}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
                       timelineMode === "merged"
                         ? "border-brand bg-brand text-white shadow-2xs"
@@ -2771,7 +2804,12 @@ export default function Chat() {
                     <button
                       key={o.id}
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.currentTarget.scrollIntoView({
+                          behavior: "smooth",
+                          block: "nearest",
+                          inline: "nearest",
+                        })
                         setTimelineMode("single")
                         selectOrderSession(o.id)
                       }}

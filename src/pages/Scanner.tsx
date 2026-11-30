@@ -35,6 +35,7 @@ import { isDiscoverableCategory } from "@/lib/recyclerDiscoveryApi"
 
 const FREE_DAILY_AI_SCANS = 3
 const AD_UNLOCK_DURATION_SEC = 5
+const MAX_SCAN_IMAGE_BYTES = 10 * 1024 * 1024
 const SCANNER_QUOTA_STORAGE_KEY = "ecolink.scanner-daily-quota.v1"
 
 interface ScannerSponsorCampaign {
@@ -674,6 +675,20 @@ export default function Scanner() {
       return
     }
     abortRef.current?.abort()
+    if (f && f.size > MAX_SCAN_IMAGE_BYTES) {
+      setFile(null)
+      setUseSample(false)
+      setScanResult(null)
+      setSelectedObjectIndex(0)
+      setShowBoxes(true)
+      setPhase("idle")
+      setScanError({
+        message: "Kích thước ảnh tải lên vượt quá giới hạn tối đa 10 MB. Vui lòng chọn ảnh có dung lượng nhỏ hơn 10 MB.",
+        code: "MSG-CLS-04",
+        canPreviewOffline: false,
+      })
+      return
+    }
     setFile(f)
     setUseSample(false)
     setScanError(null)
@@ -771,6 +786,20 @@ export default function Scanner() {
   const runScan = async (explicitFile?: File) => {
     const hasInput = Boolean(explicitFile || file || useSample)
     if (!hasInput) return
+
+    const candidateFile = explicitFile ?? file
+    if (candidateFile && candidateFile.size > MAX_SCAN_IMAGE_BYTES) {
+      setFile(null)
+      setUseSample(false)
+      setScanResult(null)
+      setPhase("idle")
+      setScanError({
+        message: "Kích thước ảnh tải lên vượt quá giới hạn tối đa 10 MB. Vui lòng chọn ảnh có dung lượng nhỏ hơn 10 MB.",
+        code: "MSG-CLS-04",
+        canPreviewOffline: false,
+      })
+      return
+    }
 
     if (isGuest) {
       if (!useSample || explicitFile || file) {
@@ -1467,7 +1496,7 @@ function UploadZone({
         <p className="mt-1.5 text-sm leading-6 text-muted">
           {isGuest
             ? "Khách có thể dùng thử ảnh mẫu AI bên dưới. Đăng nhập để chụp hoặc tải ảnh rác thật từ thiết bị."
-            : "Hỗ trợ JPG, PNG, WEBP. AI tự động đóng khung từng món rác và ưu tiên vật thể ở giữa khung ngắm."}
+            : "Hỗ trợ JPG, PNG, WEBP (tối đa 10 MB). AI tự động đóng khung từng món rác và ưu tiên vật thể ở giữa khung ngắm."}
         </p>
       </div>
 
@@ -1490,7 +1519,11 @@ function UploadZone({
             type="file"
             accept=".jpg,.jpeg,.png,.webp,.bmp,image/*"
             className="sr-only"
-            onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])}
+            onChange={(e) => {
+              const picked = e.target.files?.[0]
+              e.target.value = ""
+              if (picked) onPick(picked)
+            }}
           />
         </label>
       </div>
@@ -1586,13 +1619,15 @@ function AiPanel({
           <p className="font-semibold text-warn">Không thể hoàn tất quét AI</p>
           <p className="mt-1 text-body">{error.message}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onScan}
-              className="btn-primary min-h-10 px-4 text-[13px] font-semibold sm:min-h-9"
-            >
-              Thử quét lại
-            </button>
+            {canScan && (
+              <button
+                type="button"
+                onClick={onScan}
+                className="btn-primary min-h-10 px-4 text-[13px] font-semibold sm:min-h-9"
+              >
+                Thử quét lại
+              </button>
+            )}
             {error.canPreviewOffline && (
               <button
                 type="button"
