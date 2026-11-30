@@ -195,6 +195,7 @@ export default function SponsoredEcoAd({
   const remainingViews = Math.max(0, dailyLimit - watchedToday)
   const isAdFree = useLiveApi ? Boolean(status?.isAdFree ?? session?.isAdFree) : Boolean(session?.isAdFree)
   const currentTier = useLiveApi ? (status?.currentTier ?? session?.currentTier ?? "Basic") : (session?.currentTier ?? "Basic")
+  const upgradePath = session?.role === "recycler" ? "/recycler/packages" : "/user/subscription"
 
   const nextCampaign = useMemo(
     () => ECO_CAMPAIGNS[watchedToday % ECO_CAMPAIGNS.length],
@@ -287,7 +288,7 @@ export default function SponsoredEcoAd({
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-brand/15 pt-3 text-xs text-brand-deep">
             <span>Trạng thái quyền lợi: Đã tắt banner hiển thị (IsAdFree = true)</span>
-            <Link to="/pricing" className="font-semibold underline underline-offset-4 hover:text-brand">
+            <Link to={upgradePath} className="font-semibold underline underline-offset-4 hover:text-brand">
               Xem gói thành viên
             </Link>
           </div>
@@ -309,7 +310,7 @@ export default function SponsoredEcoAd({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-3 text-xs text-muted">
             <span>Muốn ẩn banner tài trợ trên toàn nền tảng?</span>
             <Link
-              to="/pricing"
+              to={upgradePath}
               className="font-semibold text-brand-deep underline underline-offset-4 hover:text-brand"
             >
               Nâng cấp gói Không quảng cáo →
