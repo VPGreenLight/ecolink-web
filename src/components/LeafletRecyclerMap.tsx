@@ -17,6 +17,7 @@ interface LeafletRecyclerMapProps {
   source: SearchCoordinateSource
   partners: CollectionPartnerDto[]
   selectedPartnerId: string | null
+  ownPartnerId?: string | null
   locatingGps: boolean
   onSelectPartner: (partnerId: string) => void
   onMapPinClick: (rawLat: number, rawLng: number) => void
@@ -53,6 +54,7 @@ export default function LeafletRecyclerMap({
   source,
   partners,
   selectedPartnerId,
+  ownPartnerId,
   locatingGps,
   onSelectPartner,
   onMapPinClick,
@@ -267,6 +269,7 @@ export default function LeafletRecyclerMap({
     // Ghim đánh số khớp thứ tự danh sách bên phải để tránh nhãn chồng nhau
     partners.forEach((partner, index) => {
       const isSelected = partner.id === selectedPartnerId
+      const isOwn = Boolean(ownPartnerId && partner.id.toLowerCase() === ownPartnerId.toLowerCase())
       const isFeatured = Boolean(partner.isFeatured) // Ghim cơ sở Pro tô đặc brand để nổi bật
       const pinNumber = index + 1
       const label = escapeHtml(partner.facilityName)
@@ -275,22 +278,32 @@ export default function LeafletRecyclerMap({
       const pinHtml = isSelected
         ? `
           <div style="transform: translate(-50%, -100%);" class="flex cursor-pointer flex-col items-center select-none">
-            <span class="flex max-w-[230px] items-center gap-1.5 rounded-full bg-[#006516] px-3 py-1.5 text-[11px] font-semibold text-white shadow-[0_6px_14px_rgba(15,31,21,0.28)]">
+            <span class="flex max-w-[250px] items-center gap-1.5 rounded-full bg-[#006516] px-3 py-1.5 text-[11px] font-semibold text-white shadow-[0_6px_14px_rgba(15,31,21,0.28)]">
               <span class="tabular-nums opacity-70">${pinNumber}</span>
               <span class="truncate">${label}</span>
-              <span class="shrink-0 tabular-nums opacity-70">${distance}</span>
+              <span class="shrink-0 tabular-nums opacity-70">${isOwn ? "Của bạn" : distance}</span>
             </span>
             <span class="-mt-1 size-2.5 rotate-45 bg-[#006516]"></span>
           </div>
         `
-        : `
-          <div style="transform: translate(-50%, -100%);" class="flex cursor-pointer flex-col items-center select-none">
-            <span class="flex size-6 items-center justify-center rounded-full border ${isFeatured ? "border-[#278733] bg-[#278733] text-white" : "border-[#cdded3] bg-white text-[#006516]"} text-[11px] font-semibold tabular-nums shadow-[0_2px_6px_rgba(15,31,21,0.2)]">
-              ${pinNumber}
-            </span>
-            <span class="-mt-1 size-2 rotate-45 border-r border-b ${isFeatured ? "border-[#278733] bg-[#278733]" : "border-[#cdded3] bg-white"}"></span>
-          </div>
-        `
+        : isOwn
+          ? `
+            <div style="transform: translate(-50%, -100%);" class="flex cursor-pointer flex-col items-center select-none">
+              <span class="flex items-center gap-1 rounded-full border-2 border-[#006516] bg-[#e9f5ec] px-2 py-0.5 text-[11px] font-bold whitespace-nowrap text-[#006516] shadow-[0_3px_10px_rgba(0,101,22,0.24)]">
+                <span class="tabular-nums">${pinNumber}</span>
+                <span>· Của bạn</span>
+              </span>
+              <span class="-mt-1 size-2 rotate-45 border-r-2 border-b-2 border-[#006516] bg-[#e9f5ec]"></span>
+            </div>
+          `
+          : `
+            <div style="transform: translate(-50%, -100%);" class="flex cursor-pointer flex-col items-center select-none">
+              <span class="flex size-6 items-center justify-center rounded-full border ${isFeatured ? "border-[#278733] bg-[#278733] text-white" : "border-[#cdded3] bg-white text-[#006516]"} text-[11px] font-semibold tabular-nums shadow-[0_2px_6px_rgba(15,31,21,0.2)]">
+                ${pinNumber}
+              </span>
+              <span class="-mt-1 size-2 rotate-45 border-r border-b ${isFeatured ? "border-[#278733] bg-[#278733]" : "border-[#cdded3] bg-white"}"></span>
+            </div>
+          `
 
       const marker = L.marker([partner.latitude, partner.longitude], {
         icon: L.divIcon({
@@ -299,7 +312,7 @@ export default function LeafletRecyclerMap({
           iconAnchor: [0, 0],
           html: pinHtml,
         }),
-        zIndexOffset: isSelected ? 900 : isFeatured ? 650 : 400 + pinNumber,
+        zIndexOffset: isSelected ? 900 : isOwn ? 750 : isFeatured ? 650 : 400 + pinNumber,
       })
 
       marker.on("click", (evt: LeafletTypes.LeafletMouseEvent) => {
@@ -309,7 +322,7 @@ export default function LeafletRecyclerMap({
 
       marker.addTo(group)
     })
-  }, [centerLat, centerLng, radiusKm, source, partners, selectedPartnerId, mapReady])
+  }, [centerLat, centerLng, radiusKm, source, partners, selectedPartnerId, ownPartnerId, mapReady])
 
   const handleZoomIn = () => mapRef.current?.zoomIn()
   const handleZoomOut = () => mapRef.current?.zoomOut()
