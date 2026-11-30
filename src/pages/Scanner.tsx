@@ -126,7 +126,7 @@ const SCANNER_SPONSOR_CAMPAIGNS: readonly ScannerSponsorCampaign[] = [
   },
   {
     id: "ecolink-source-sorting",
-    categoryCodes: ["organic", "trash", "battery"],
+    categoryCodes: ["biological", "organic", "trash", "battery", "clothes", "shoes"],
     sponsor: "Quỹ Hành động Xanh EcoLink",
     badge: "Chiến dịch Phân loại Tại nguồn",
     title: "Phân loại đúng ngay tại nhà — Bảo vệ an toàn cho cộng đồng thu gom",
@@ -476,8 +476,12 @@ function resolveSelectedViewModel(
   const chosen = base.objects[selectedIndex] ?? base.objects[0]
   if (!chosen) return base
 
-  // Vật thể #1 mặc định giữ nguyên bản đồ hiển thị gốc
-  if (selectedIndex === 0) {
+  // Vật thể #1 mặc định giữ nguyên bản đồ hiển thị gốc khi trùng loại rác chính
+  if (
+    selectedIndex === 0 &&
+    chosen.categoryCode === base.categoryCode &&
+    chosen.isOod === base.isOod
+  ) {
     return {
       ...base,
       activeRank: chosen.id,
@@ -580,6 +584,8 @@ export default function Scanner() {
   const [showBoxes, setShowBoxes] = useState<boolean>(true)
   const [myFeedbacks, setMyFeedbacks] = useState<MyAiFeedbackReportDto[]>([])
   const [myScanHistory, setMyScanHistory] = useState<MyWasteScanHistoryItemDto[]>([])
+  const [totalScanHistoryCount, setTotalScanHistoryCount] = useState<number>(0)
+  const [totalFeedbackCount, setTotalFeedbackCount] = useState<number>(0)
   const [hasSession, setHasSession] = useState<boolean>(false)
   const [showMyHistory, setShowMyHistory] = useState<boolean>(false)
   const [scanError, setScanError] = useState<{
@@ -630,6 +636,9 @@ export default function Scanner() {
       .then((res) => {
         if (res.success && Array.isArray(res.data?.items)) {
           setMyFeedbacks(res.data.items)
+          setTotalFeedbackCount(
+            typeof res.data.totalRecords === "number" ? res.data.totalRecords : res.data.items.length,
+          )
         }
       })
       .catch(() => {
@@ -639,6 +648,9 @@ export default function Scanner() {
       .then((res) => {
         if (res.success && Array.isArray(res.data?.items)) {
           setMyScanHistory(res.data.items)
+          setTotalScanHistoryCount(
+            typeof res.data.totalRecords === "number" ? res.data.totalRecords : res.data.items.length,
+          )
         }
       })
       .catch(() => {
@@ -993,7 +1005,7 @@ export default function Scanner() {
                     Lịch sử quét &amp; báo sai AI của tôi
                   </p>
                   <p className="mt-0.5 text-xs tabular-nums text-muted">
-                    {myScanHistory.length} lượt quét · {myFeedbacks.length} báo sai
+                    {totalScanHistoryCount} lượt quét · {totalFeedbackCount} báo sai
                   </p>
                 </div>
                 <span className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface-2 px-3 text-[13px] font-semibold text-brand-deep transition-colors hover:border-sage-line hover:bg-surface-3">

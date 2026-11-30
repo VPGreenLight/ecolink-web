@@ -315,6 +315,8 @@ export default function JoinRecycler() {
         lng={lng}
         recyclerType={recyclerType}
         syncedWithBackend={doneResult.syncedWithBackend}
+        generatedUsername={doneResult.generatedUsername}
+        generatedPassword={doneResult.generatedPassword}
       />
     )
   }
@@ -872,6 +874,8 @@ function Done({
   lng,
   recyclerType,
   syncedWithBackend,
+  generatedUsername,
+  generatedPassword,
 }: {
   id: string
   name: string
@@ -879,6 +883,8 @@ function Done({
   lng: number
   recyclerType: RecyclerPartnerType
   syncedWithBackend: boolean
+  generatedUsername?: string
+  generatedPassword?: string
 }) {
   const isIndividual = recyclerType === "Individual"
   return (
@@ -888,6 +894,23 @@ function Done({
         title="Đã nhận hồ sơ"
         body={`${name} (${isIndividual ? "Thu mua nhỏ lẻ / lưu động" : "Cơ sở cố định"}) đã gửi hồ sơ kèm tọa độ (${lat.toFixed(4)}, ${lng.toFixed(4)}). Nhân viên EcoLink sẽ thẩm định chứng từ trước khi kích hoạt ghim trên bản đồ.`}
       />
+
+      {generatedUsername && generatedPassword && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50/90 px-5 py-4 text-sm text-amber-950">
+          <p className="font-bold">Thông tin tài khoản vừa khởi tạo cho cơ sở của bạn</p>
+          <p className="mt-1 text-xs leading-5 text-amber-900">
+            Vui lòng lưu lại tên đăng nhập và mật khẩu tạm dưới đây để đăng nhập kiểm tra tiến độ thẩm định hoặc đổi mật khẩu mới sau khi đăng nhập.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-4 text-xs">
+            <span className="rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-mono">
+              Tên đăng nhập: <strong>{generatedUsername}</strong>
+            </span>
+            <span className="rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-mono">
+              Mật khẩu tạm: <strong>{generatedPassword}</strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       <div className="card flex flex-wrap items-center gap-4 px-5 py-4">
         <div>

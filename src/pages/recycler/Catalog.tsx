@@ -23,6 +23,7 @@ type CatalogRow = {
   minQuantityKg: number
   collectionConditions: string
   hasExistingRecord: boolean
+  isOutdated?: boolean
 }
 
 const SUGGESTED_PRICE_BY_CODE: Record<string, number> = {
@@ -143,6 +144,7 @@ export default function Catalog() {
               minQuantityKg: matched.minQuantityKg > 0 ? matched.minQuantityKg : 1,
               collectionConditions: matched.collectionConditions ?? DEFAULT_CONDITIONS,
               hasExistingRecord: true,
+              isOutdated: Boolean(matched.isOutdated),
             }
           }
 
@@ -247,6 +249,7 @@ export default function Catalog() {
             minQuantityKg: hit.minQuantityKg > 0 ? hit.minQuantityKg : r.minQuantityKg,
             collectionConditions: hit.collectionConditions ?? r.collectionConditions,
             hasExistingRecord: true,
+            isOutdated: Boolean(hit.isOutdated),
           }
         }),
       )
@@ -362,7 +365,14 @@ export default function Catalog() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="font-bold text-ink break-words">{r.name}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-bold text-ink break-words">{r.name}</p>
+                          {r.on && r.isOutdated && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                              Giá cũ &gt;30 ngày
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-0.5 text-xs text-muted">
                           Mã: <code>{r.code}</code> · Thùng {r.standardBinColor}
                         </p>
@@ -440,7 +450,14 @@ export default function Catalog() {
                 pagedRows.map((r) => (
                   <tr key={r.wasteCategoryId} className={!r.on ? "opacity-75" : undefined}>
                     <Td>
-                      <p className="font-semibold text-ink">{r.name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-semibold text-ink">{r.name}</p>
+                        {r.on && r.isOutdated && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                            Giá cũ &gt;30 ngày
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-0.5 text-xs text-muted">
                         Mã: <code>{r.code}</code> · Thùng {r.standardBinColor}
                       </p>

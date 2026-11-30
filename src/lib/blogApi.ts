@@ -9,6 +9,7 @@ import { useEffect, useState } from "react"
 import { apiRequest, type ApiResponse } from "@/lib/api"
 import { addSpendPoints } from "@/data/rewards"
 import { isSsrSmokeTest } from "@/lib/hydration"
+import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 
 export interface BlogAuthorDto {
   id: string
@@ -291,6 +292,14 @@ export function claimBlogReadingReward(slug: string, points = BLOG_REWARD_POINTS
   if (current.claimed || current.progress < 1) return false
   addSpendPoints(points)
   saveBlogReadState(slug, { progress: 1, claimed: true })
+  if (Boolean(getAccessToken()) || hasLiveBackendAuth()) {
+    void apiRequest("/api/v1/points/blog-reading-claim", {
+      method: "POST",
+      body: JSON.stringify({ slug }),
+    }).catch(() => {
+      // Bỏ qua êm nếu phiên tạm thời chưa đồng bộ
+    })
+  }
   return true
 }
 

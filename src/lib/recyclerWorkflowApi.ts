@@ -555,6 +555,8 @@ export interface SubmitRecyclerOnboardingResult {
   referenceCode: string
   syncedWithBackend: boolean
   userId?: string
+  generatedUsername?: string
+  generatedPassword?: string
 }
 
 export async function uploadSingleDocument(
@@ -733,12 +735,13 @@ export async function submitRecyclerOnboarding(
       }
     }
 
+    const generatedPassword = `Eco@${suffix}99`
     const res = await apiRequest<AuthLoginResponseDto>("/api/v1/auth/register-recycler", {
       method: "POST",
       body: JSON.stringify({
         username,
         email,
-        password: `Eco@${suffix}99`,
+        password: generatedPassword,
         fullName: resolvedRepresentative,
         phoneNumber: cleanPhone,
         recyclerType: input.recyclerType,
@@ -767,6 +770,8 @@ export async function submitRecyclerOnboarding(
       referenceCode: shortCode,
       syncedWithBackend: true,
       userId: createdId || undefined,
+      generatedUsername: username,
+      generatedPassword,
     }
   } catch (err) {
     if (hasLiveBackendAuth() || !(err instanceof ApiError && err.isNetworkError)) {

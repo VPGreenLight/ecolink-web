@@ -154,8 +154,8 @@ export default function Gifts() {
       setFormErr("Tên quà tặng phải từ 2 đến 150 ký tự.")
       return
     }
-    if (!Number.isInteger(cost) || cost <= 0) {
-      setFormErr("Điểm đổi quà phải là số nguyên dương lớn hơn 0.")
+    if (!Number.isInteger(cost) || cost < 0) {
+      setFormErr("Điểm đổi quà phải là số nguyên không âm (>= 0).")
       return
     }
     if (!Number.isInteger(stock) || stock < 0) {
@@ -174,8 +174,8 @@ export default function Gifts() {
       return
     }
 
-    if (cleanDesc.length > 500) {
-      setFormErr("Mô tả quà tặng không được vượt quá 500 ký tự.")
+    if (cleanDesc.length > 5000) {
+      setFormErr("Mô tả quà tặng không được vượt quá 5000 ký tự.")
       return
     }
     if (!cleanImg) {
@@ -476,8 +476,8 @@ export default function Gifts() {
                             type="button"
                             onClick={async () => {
                               setActionErr("")
-                              if (!Number.isInteger(g.pointsRequired) || g.pointsRequired <= 0) {
-                                setActionErr(`Điểm đổi của "${g.name}" phải lớn hơn 0.`)
+                              if (!Number.isInteger(g.pointsRequired) || g.pointsRequired < 0) {
+                                setActionErr(`Điểm đổi của "${g.name}" phải lớn hơn hoặc bằng 0.`)
                                 return
                               }
                               try {
@@ -602,8 +602,8 @@ export default function Gifts() {
                             type="button"
                             onClick={async () => {
                               setActionErr("")
-                              if (!Number.isInteger(g.pointsRequired) || g.pointsRequired <= 0) {
-                                setActionErr(`Điểm đổi của "${g.name}" phải lớn hơn 0.`)
+                              if (!Number.isInteger(g.pointsRequired) || g.pointsRequired < 0) {
+                                setActionErr(`Điểm đổi của "${g.name}" phải lớn hơn hoặc bằng 0.`)
                                 return
                               }
                               try {
@@ -995,8 +995,8 @@ export default function Gifts() {
                 setEditErr("Tên quà tặng phải từ 2 đến 150 ký tự.")
                 return
               }
-              if (!Number.isInteger(editPoints) || editPoints <= 0) {
-                setEditErr("Điểm đổi phải là số nguyên dương lớn hơn 0.")
+              if (!Number.isInteger(editPoints) || editPoints < 0) {
+                setEditErr("Điểm đổi phải là số nguyên không âm (>= 0).")
                 return
               }
               if (editDesc.trim().length > 5000) {

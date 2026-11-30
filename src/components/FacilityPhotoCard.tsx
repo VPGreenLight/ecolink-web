@@ -79,8 +79,8 @@ export default function FacilityPhotoCard({
 
   const fallbackSrc = resolveFacilityPhotoSrc(partnerKey, null, facilityName)
   const uploadedCandidates = [
-    ...(Array.isArray(photoUrls) ? photoUrls : []),
     ...(photoUrl ? [photoUrl] : []),
+    ...(Array.isArray(photoUrls) ? photoUrls : []),
   ]
     .filter((u): u is string => isUsablePhotoUrl(u))
     .filter((u, idx, arr) => arr.indexOf(u) === idx)

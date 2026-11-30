@@ -116,6 +116,10 @@ export default function Dataset() {
       setErrMsg("Mã phiên bản phải theo chuẩn SemVer (ví dụ: v1.0.0).")
       return
     }
+    const normalizedVersionCode =
+      cleanCode.startsWith("v") || cleanCode.startsWith("V")
+        ? `v${cleanCode.slice(1)}`
+        : `v${cleanCode}`
     if (cleanName.length < 2 || cleanName.length > 100) {
       setErrMsg("Tên phiên bản phải từ 2 đến 100 ký tự.")
       return
@@ -127,7 +131,7 @@ export default function Dataset() {
     setCreating(true)
     try {
       const res = await createAiDatasetVersion({
-        versionCode: cleanCode,
+        versionCode: normalizedVersionCode,
         versionName: cleanName,
         description: cleanDesc || undefined,
         trainRatio: 70,

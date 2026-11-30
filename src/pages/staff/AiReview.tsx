@@ -197,7 +197,12 @@ export default function AiReview() {
         if (res.data.items.length > 0) {
           const first = res.data.items[0]
           setSelectedItemId(first.id)
-          setSingleGtLabel(first.groundTruthLabel || first.predictedLabel || "plastic")
+          const rawCandidate = first.groundTruthLabel || first.predictedLabel
+          const validLabel =
+            rawCandidate && rawCandidate.toLowerCase() !== "unknown"
+              ? rawCandidate
+              : (categoryOptions[0]?.code || "plastic")
+          setSingleGtLabel(validLabel)
         }
       }
     } catch (err) {
@@ -935,9 +940,12 @@ export default function AiReview() {
                     type="button"
                     onClick={() => {
                       setSelectedItemId(item.id)
-                      setSingleGtLabel(
-                        item.groundTruthLabel || item.predictedLabel || "plastic",
-                      )
+                      const rawCandidate = item.groundTruthLabel || item.predictedLabel
+                      const validLabel =
+                        rawCandidate && rawCandidate.toLowerCase() !== "unknown"
+                          ? rawCandidate
+                          : (categoryOptions[0]?.code || "plastic")
+                      setSingleGtLabel(validLabel)
                       const firstBox = item.yoloAnnotations?.[0]
                       setYoloBoxText(
                         firstBox
