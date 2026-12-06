@@ -1,113 +1,73 @@
 # 02 · Một trang được sinh ra thế nào
 
-Tài liệu này giải thích **từng dòng** của 4 file đầu tiên theo đúng thứ tự trình
+Tài liệu này giải thích **từng dòng** của các file đầu tiên theo đúng thứ tự trình
 duyệt thực thi chúng. Đọc xong, bạn biết chính xác vì sao gõ
-`http://localhost:5173/admin/reports` lại ra màn hình báo cáo.
+`https://localhost:5173/admin/reports` lại ra màn hình báo cáo.
 
 ```
-index.html  →  main.tsx  →  App.tsx  →  Layout.tsx  →  (trang cụ thể)
-   vỏ           gắn React     bảng URL     khung          nội dung
+index.html  →  main.tsx  →  App.tsx  →  lazyPages.ts  →  Layout.tsx  →  (trang cụ thể)
+   vỏ           gắn React     bảng URL     chia chunk       khung          nội dung
 ```
+
+> ⚠️ Bản 10/2026 của chương này mô tả `App.tsx` import tĩnh 51 trang. Từ 08/11
+> app chuyển sang **lazy loading**: `App.tsx` chỉ giữ bảng route, còn việc "tải
+> code của trang nào" do `lazyPages.ts` quyết định. Đó là phần mới ở PHẦN 3b.
 
 ---
 
 # PHẦN 1 — `index.html` (17 dòng)
 
-Đây là file duy nhất trình duyệt tải đầu tiên. **Cả app 51 trang chỉ có một file
+Đây là file duy nhất trình duyệt tải đầu tiên. **Cả app 55 trang chỉ có một file
 HTML này.** Mọi thứ khác do JavaScript dựng ra.
 
 ```html
 <!doctype html>
 ```
-Dòng 1. Khai báo "đây là HTML5". Thiếu dòng này trình duyệt rơi vào chế độ
-tương thích ngược (quirks mode) và CSS sẽ hiển thị lệch.
+Khai báo "đây là HTML5". Thiếu dòng này trình duyệt rơi vào chế độ tương thích
+ngược (quirks mode) và CSS hiển thị lệch.
 
 ```html
 <html lang="vi">
 ```
-Dòng 2. `lang="vi"` nói với trình duyệt và trình đọc màn hình rằng nội dung là
-tiếng Việt. Ảnh hưởng đến cách screen reader phát âm và cách trình duyệt gợi ý
-dịch. Không phải trang trí — là accessibility.
+`lang="vi"` nói với trình duyệt và trình đọc màn hình rằng nội dung là tiếng
+Việt. Ảnh hưởng cách screen reader phát âm và cách trình duyệt gợi ý dịch. Không
+phải trang trí — là accessibility.
 
 ```html
 <meta charset="UTF-8" />
-```
-Dòng 4. Bảng mã ký tự. Thiếu nó, chữ "Phân loại rác" thành "PhÃ¢n loáº¡i rÃ¡c".
-
-```html
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 ```
-Dòng 5. Cực kỳ quan trọng với giao diện mobile: bảo trình duyệt "đừng phóng to
-thu nhỏ, hãy coi bề rộng thiết bị là bề rộng khung nhìn". Thiếu dòng này, trên
-điện thoại cả trang bị thu nhỏ như xem ảnh, mọi class `lg:` `md:` vô nghĩa.
+Bảng mã ký tự (thiếu → "Phân loại rác" thành "PhÃ¢n loáº¡i rÃ¡c") và khai báo
+khung nhìn. Dòng viewport cực quan trọng với mobile: bảo trình duyệt "đừng phóng
+to thu nhỏ, coi bề rộng thiết bị là bề rộng khung nhìn". Thiếu nó, trên điện
+thoại cả trang bị thu nhỏ như xem ảnh, mọi class `lg:` `md:` vô nghĩa.
 
 ```html
 <title>EcoLink — Nền tảng thu gom tuần hoàn</title>
-```
-Dòng 6. Chữ trên tab trình duyệt và kết quả Google.
-
-```html
-<meta name="description" content="Phân loại thông minh, ..." />
-```
-Dòng 7–10. Mô tả cho công cụ tìm kiếm. Không hiện trên trang.
-
-```html
 <link rel="icon" type="image/png" href="/assets/logo1.png" />
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
 ```
-Dòng 11. Icon nhỏ trên tab. Đường dẫn bắt đầu bằng `/assets/` trỏ vào thư mục
-`public/assets/` — Vite phục vụ nguyên file, **không** qua bundler. Vì thế ảnh
-10 MB trong `public/` không làm chậm lần tải JS đầu tiên.
 
-```html
-<body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.tsx"></script>
-</body>
-```
-Dòng 13–16. Hai dòng quan trọng nhất:
-
-- `<div id="root"></div>` — **cái hộp rỗng**. Toàn bộ giao diện sẽ được React
-  nhét vào đây. Nhìn file HTML bạn không thấy nội dung nào cả, vì nội dung chưa
-  tồn tại — nó do JS tạo ra sau.
+- `<div id="root"></div>` — **cái hộp rỗng**. Nhìn HTML bạn không thấy nội dung
+  nào, vì React chưa nhét gì vào.
 - `<script type="module" src="/src/main.tsx">` — nạp điểm khởi động. `type="module"`
-  cho phép dùng `import`/`export` chuẩn ES. Vite nhận request `/src/main.tsx`,
-  biên dịch TSX → JS, biến đổi `@/` thành đường dẫn thật, rồi trả về.
-
-```
-Trình duyệt tải index.html
-        │
-        ├─ thấy <div id="root"> rỗng  →  trang trắng
-        │
-        └─ thấy <script>  →  tải /src/main.tsx
-                                   │
-                                   ▼
-                            (chạy phần 2)
-```
+  cho phép `import`/`export` chuẩn ES. Vite nhận request này, biên dịch TSX → JS,
+  đổi `@/` thành đường dẫn thật, rồi trả về.
+- `/assets/logo1.png` trỏ vào `public/assets/` — Vite phục vụ nguyên file, **không**
+  qua bundler. Vì thế ảnh nặng trong `public/` không làm chậm lần tải JS đầu tiên.
 
 ---
 
-# PHẦN 2 — `src/main.tsx` (10 dòng)
-
-Điểm khởi động. Chỉ làm một việc: **gắn React vào cái hộp `#root`**.
+# PHẦN 2 — `src/main.tsx` (11 dòng)
 
 ```tsx
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import App from "./App"
+import "leaflet/dist/leaflet.css"
 import "./index.css"
-```
 
-| Dòng | Việc |
-| --- | --- |
-| 1 | `StrictMode` — một component đặc biệt của React, giải thích bên dưới |
-| 2 | `createRoot` — hàm biến một phần tử DOM thành "gốc" cho React quản lý |
-| 3 | `App` — component gốc, `./App` nghĩa là file cùng thư mục |
-| 4 | `"./index.css"` — **import CSS**! Không có biến nào nhận kết quả, đây là import "chỉ để chạy tác dụng phụ": Tailwind đọc file này, sinh toàn bộ CSS của app |
-
-Dòng 4 là chỗ nhiều người mới bỏ sót: xoá nó đi, app vẫn chạy nhưng **mất sạch
-giao diện** — chỉ còn chữ đen trên nền trắng.
-
-```tsx
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
@@ -115,274 +75,277 @@ createRoot(document.getElementById("root")!).render(
 )
 ```
 
-Đọc từ trong ra ngoài:
+| Dòng | Việc |
+| --- | --- |
+| 1 | `StrictMode` — component đặc biệt của React, giải thích bên dưới |
+| 2 | `createRoot` — biến một phần tử DOM thành "gốc" cho React quản lý |
+| 3 | `App` — component gốc |
+| 4 | CSS của Leaflet — **bắt buộc** import trước bản đồ, nếu không các ô bản đồ ở `/map` vỡ bố cục |
+| 5 | `"./index.css"` — import "chỉ để chạy tác dụng phụ": Tailwind đọc file này, sinh toàn bộ CSS của app |
 
-1. `document.getElementById("root")` — tìm cái `<div id="root">` ở `index.html`.
-   Kiểu trả về là `HTMLElement | null` (có thể không tìm thấy).
-2. `!` — **non-null assertion**: "tôi cam đoan nó không null". TypeScript tin bạn
-   và cho truyền vào `createRoot`. Nếu thật sự không có `#root`, app sẽ crash —
-   nhưng `index.html` luôn có, nên đây là chỗ duy nhất trong repo được phép dùng `!`.
+Dòng 4 và 5 là chỗ dễ bỏ sót: xoá dòng 5, app vẫn chạy nhưng **mất sạch giao
+diện** — chỉ còn chữ đen trên nền trắng. Xoá dòng 4, chỉ trang bản đồ vỡ.
+
+Đọc phần render từ trong ra ngoài:
+
+1. `document.getElementById("root")` — tìm `<div id="root">`. Kiểu trả về là
+   `HTMLElement | null`.
+2. `!` — **non-null assertion**: "tôi cam đoan nó không null". Nếu thật sự không
+   có `#root`, app crash — nhưng `index.html` luôn có, nên đây là chỗ an toàn để
+   dùng `!`. (Bản cũ nói đây là chỗ **duy nhất**; không còn đúng — xem chương 12.)
 3. `createRoot(...)` — tạo bộ điều khiển React cho vùng DOM đó.
-4. `.render(<App />)` — "vẽ cây giao diện này vào".
-5. `<StrictMode>` — chỉ có tác dụng ở chế độ dev:
+4. `.render(<App />)` — vẽ cây giao diện.
+5. `<StrictMode>` — chỉ có tác dụng ở **dev**:
    - gọi component **2 lần** mỗi lần render để phát hiện tác dụng phụ không an toàn;
    - chạy `useEffect` hai lần (mount → unmount → mount) để kiểm tra hàm dọn dẹp.
-   
-   Đây là lý do bạn thấy log in hai lần khi dev. **Build production không bị.**
-   Đừng "sửa" bằng cách xoá `StrictMode` — nó đang bắt bug cho bạn.
 
-```
-document ──▶ <div id="root"> ──▶ createRoot ──▶ .render(<App/>)
-                                                      │
-                                                      ▼
-                                              (chạy phần 3)
-```
+   Đây là lý do log in hai lần khi dev. **Build production không bị.** Đừng "sửa"
+   bằng cách xoá `StrictMode` — nó đang bắt bug cho bạn.
 
 ---
 
-# PHẦN 3 — `src/App.tsx` (197 dòng)
+# PHẦN 3 — `src/App.tsx` (226 dòng)
 
-Đây là **bản đồ của toàn bộ website**. Không có logic nghiệp vụ nào ở đây; chỉ
-có "URL này thì hiện trang kia, bọc trong khung nào, ai được vào".
+Đây là **bản đồ của toàn bộ website**. Không có logic nghiệp vụ; chỉ có:
+route → component, route → vai trò được phép.
 
-## 3.1 Khối import (dòng 1–62)
-
-```tsx
-import { BrowserRouter, Route, Routes } from "react-router-dom"
-```
-Ba thứ của thư viện router:
-
-| Tên | Vai trò |
-| --- | --- |
-| `BrowserRouter` | Lắng nghe thanh địa chỉ, giữ URL đồng bộ với giao diện |
-| `Routes` | Cái hộp so khớp: duyệt danh sách route, chọn **một** cái khớp |
-| `Route` | Một dòng khai báo: `path` + `element` |
+## 3.1 Khối import (dòng 1–37)
 
 ```tsx
+import { Suspense, useEffect } from "react"
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom"
+import AuthLayout from "@/components/AuthLayout"
 import Layout from "@/components/Layout"
-import Portal from "@/components/Portal"
 import AdminShell from "@/components/admin/Shell"
 import RequireRole from "@/components/RequireRole"
-```
-Bốn cái khung (đọc ở tài liệu 03 và 04). Chú ý `AdminShell` nằm trong thư mục
-con `admin/` nhưng được dùng cho **cả** staff và admin — vì hai khu vực dùng
-chung một khung làm việc.
+import { ROLE_HOME, signOut, syncSessionState, useSession, type Role } from "@/lib/session"
 
-```tsx
-import Home from "@/pages/Home"
-...
-```
-Dòng 7–62: **danh sách import toàn bộ màn hình**. Nhìn thì dài nhưng không có gì để hiểu —
-đây là danh sách "những màn hình tồn tại". Mỗi dòng nối tên component với file.
+import { PAGES } from "@/lazyPages"
 
-Quy ước đặt tên cần để ý:
-
-| Tên import | File | Vì sao đổi tên |
-| --- | --- | --- |
-| `LeaderboardPage` | `pages/Leaderboard` | tránh trùng với `components/Leaderboard` |
-| `Gamification` | `pages/user/Gamification` | trang của user |
-| `GamificationConfig` | `pages/admin/Gamification` | trang cấu hình của admin |
-| `RecyclerReceipt` | `pages/recycler/Receipt` | tránh trùng `pages/user/Receipt` |
-| `StaffCheckIn` | `pages/staff/CheckIn` | tránh trùng `components/CheckIn` |
-
-Đây không phải code thừa — hai file cùng tên trong hai thư mục khác nhau là
-chuyện bình thường; chỉ có tên **trong cùng một file** mới phải khác nhau.
-
-## 3.2 Khối chú thích dòng 64–71 — đọc kỹ, nó giải thích kiến trúc
-
-```tsx
-/** Mọi route sau đăng nhập đều khai báo vai trò được vào. ... */
-export function AppRoutes() {
+const {
+  Home, Blog, BlogDetail, Rewards, LeaderboardPage, Scanner, MapPage,
+  Feedback, Guidance, Waste, Chat, JoinRecycler, ResetPassword, Terms, EcoFactsPage,
+  Login, Register, Logout, NotFound,
+  Profile, Notifications, Password,
+  Receipt, Payout, Transactions, Gamification,
+  RecyclerHome, RecyclerFacility, RecyclerReviews, RecyclerPackages, Requests, Catalog, RecyclerReceipt,
+  StaffHome, AiReview, Dataset, Applications, Complaints, Accounts, BlogEditor,
+  EcoFacts, Gifts,
+  AdminHome, Reports, StaffAccounts, Permissions, BlogReview, Categories, Policy,
+  GamificationConfig, LeaderboardConfig, Fees, Reconciliation, AccountProfile,
+  AccountPassword,
+} = PAGES
 ```
 
-Hai quyết định được ghi lại ở đây:
+Ba điều đáng chú ý:
 
-1. **Không có route nào "ai cũng vào được" ở khu sau đăng nhập.** Mỗi màn hình
-   thuộc đúng một vai trò. Đây là cách hiện thực hoá use case A-04 (phân quyền).
-2. **Tách `AppRoutes` ra khỏi `App`.** `App` chỉ bọc `BrowserRouter`; phần bảng
-   route nằm trong `AppRoutes` để **test được**. File `src/check-routes.tsx`
-   import `AppRoutes` rồi bọc bằng `MemoryRouter` (router giả, không đụng thanh
-   địa chỉ thật) để kiểm tra cây route.
+1. **Không có `import Scanner from "@/pages/Scanner"`** — không trang nào được
+   import tĩnh. Tất cả lấy từ `PAGES`. Đây là thay đổi lớn so với bản cũ: nếu import
+   tĩnh 55 trang, trình duyệt phải tải **toàn bộ code của project** (một chunk
+   ~1.1 MB) ngay lần mở đầu tiên, dù người dùng chỉ vào trang chủ.
+2. `@/` là alias trỏ về `src/` (khai báo trong `vite.config.ts` + `tsconfig.json`).
+   `@/lazyPages` = `src/lazyPages.ts`.
+3. `type Role` trong dòng import là cú pháp TypeScript "import chỉ kiểu" — biến
+   mất sau khi biên dịch, không kéo code vào bundle.
 
-🔍 Nếu gộp làm một, muốn test phải dùng `BrowserRouter` — mà cái đó cần trình
-duyệt thật, không chạy được trên Node. Tách ra là để logic route trở thành hàm
-thuần, test được bằng `renderToStaticMarkup`.
-
-Đây là bài học chung: **tách phần "khó test" ra khỏi phần "dễ test"**.
-
-## 3.3 Nhóm route AUTH (dòng 75–78)
+## 3.2 Hai hàm khung: `StaffWorkspaceShell` và `ChatWorkspaceLayout`
 
 ```tsx
-<Route path="/login" element={<Login />} />
-<Route path="/register" element={<Register />} />
+function StaffWorkspaceShell() {
+  const session = useSession()
+  return <AdminShell role={session?.role === "admin" ? "admin" : "staff"} />
+}
+
+function ChatWorkspaceLayout() {
+  const session = useSession()
+  if (session?.role === "recycler") {
+    return <AdminShell role="recycler" />
+  }
+  return <Layout />
+}
+```
+
+`/staff` là route mà **cả staff lẫn admin** đều vào được (admin cần xem hàng đợi
+để xử lý). `AdminShell` phải vẽ menu khác nhau tuỳ người vào là admin hay staff —
+đó là việc của `StaffWorkspaceShell`: đọc phiên, chọn nhãn vai trò cho Shell.
+
+`ChatWorkspaceLayout` giải một ca khó: `/chat` là trang dùng chung cho user và
+recycler, nhưng **hai vai trò cần khung khác nhau** (user thấy navbar công khai,
+recycler thấy sidebar làm việc). Thay vì tách hai route, `App.tsx` chọn khung
+theo vai trò ngay lúc render. Xem mục 3.6.
+
+## 3.3 `GlobalAuthListener` — nghe popup đăng nhập
+
+```tsx
+function GlobalAuthListener() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === "AUTH_SUCCESS") {
+        const session = syncSessionState(e.data?.session)
+        const role = (e.data?.role as Role) || session?.role || "user"
+        navigate(role === "user" ? "/" : ROLE_HOME[role] || "/")
+      } else if (e.data?.type === "AUTH_LOGOUT") {
+        signOut()
+        navigate("/")
+      }
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [navigate])
+  return null
+}
+```
+
+Đăng nhập diễn ra trong một **cửa sổ popup** (để không rời trang đang xem). Khi
+popup đăng nhập xong, nó gửi `postMessage({ type: "AUTH_SUCCESS", ... })` về cửa
+sổ chính. Listener này hứng tin đó, ghi phiên, rồi điều hướng về trang chủ đúng
+vai trò.
+
+- Trả về `null` — component này không vẽ gì, chỉ để chạy `useEffect`.
+- `return () => removeEventListener(...)` — hàm dọn dẹp. Nếu quên, mỗi lần route
+  đổi lại gắn thêm một listener, đến lúc có 20 listener thì một lần đăng nhập
+  chạy 20 lần điều hướng. `StrictMode` (mount 2 lần ở dev) sẽ phát hiện lỗi này.
+
+## 3.4 Nhóm route AUTH (khung riêng, không navbar)
+
+```tsx
+<Route path="/logout" element={<Logout />} />
 <Route path="/reset-password" element={<ResetPassword />} />
+
+<Route element={<AuthLayout />}>
+  <Route path="/login" element={<Login />} />
+  <Route path="/register" element={<Register />} />
+</Route>
 ```
 
-Ba route này **nằm ngoài `<Layout>`**. Nghĩa là vào `/login` bạn không thấy
-navbar, footer, tab bar — đúng ý đồ thiết kế: trang đăng nhập là màn hình riêng,
-tập trung vào form, không cho người dùng bấm đi đâu giữa chừng.
+`/logout` và `/reset-password` nằm **ngoài mọi khung** vì chúng là trang xử lý
+rồi chuyển đi, không cần menu. `/login` `/register` bọc trong `AuthLayout` — một
+khung riêng toàn màn hình (không navbar/footer).
 
-`path="/login"` có dấu `/` đầu vì đây là route tuyệt đối. Các route con bên
-trong `Layout` viết không dấu `/` (`path="blog"`) vì chúng tương đối với cha.
-
-## 3.4 Nhóm route CÔNG KHAI trong `Layout` (dòng 80–135)
+## 3.5 Nhóm route CÔNG KHAI trong `<Layout>`
 
 ```tsx
 <Route element={<Layout />}>
   <Route index element={<Home />} />
   <Route path="blog" element={<Blog />} />
+  <Route path="blog/:slug" element={<BlogDetail />} />
+  <Route path="rewards" element={<Rewards />} />
+  <Route path="leaderboard" element={<LeaderboardPage />} />
+  <Route path="scanner" element={<Scanner />} />
+  <Route path="map" element={<MapPage />} />
+  <Route path="feedback" element={<Feedback />} />
+  <Route path="guidance" element={<Guidance />} />
+  <Route path="waste" element={<Waste />} />
+  <Route path="join-recycler" element={<JoinRecycler />} />
+  <Route path="terms" element={<Terms />} />
+  <Route path="ecofacts" element={<EcoFactsPage />} />
   ...
 </Route>
 ```
 
-Đây là kỹ thuật quan trọng nhất của react-router: **layout route**.
+- `<Route index>` = đường dẫn gốc `/`. Chỉ được có **một** route `index` mỗi cấp.
+- `path="blog/:slug"` — `:slug` là tham số động. `/blog/tai-che-nhua` khớp, và
+  trang đọc được `slug = "tai-che-nhua"` qua `useParams()`.
+- Các path **không có dấu `/` đầu** vì là đường dẫn con của route cha (khung
+  `Layout` không có `path` nên các con nối thẳng vào `/`).
 
-```
-<Route element={<Layout />}>          ← KHÔNG có path
-   │
-   ├─ <Route index element={<Home/>}/>        → "/"
-   ├─ <Route path="blog" element={<Blog/>}/>  → "/blog"
-   └─ <Route path="scanner" .../>             → "/scanner"
-```
-
-Vì `Route` cha không có `path`, nó khớp với **mọi** URL con. `Layout` được vẽ
-một lần, và bên trong nó `<Outlet/>` là chỗ trống để trang con rơi vào.
-
-```
-┌─────────────── Layout ───────────────┐
-│ <Navbar/>                            │
-│ <main>                               │
-│    ┌─────── <Outlet/> ────────┐      │
-│    │        <Blog/>           │      │   ← thay đổi theo URL
-│    └──────────────────────────┘      │
-│ </main>                              │
-│ <Footer/>  <MobileNav/>              │
-└──────────────────────────────────────┘
-```
-
-Nhờ vậy khi chuyển `/` → `/blog`, React **không dựng lại** Navbar/Footer. Chỉ
-phần `<Outlet/>` đổi. Đó là lý do chuyển trang nhanh và không nháy màn hình.
-
-### `<Route index>` là gì
-
-`index` = "route mặc định khi URL đúng bằng cha". Cha ở đây là `/`, nên
-`<Route index>` = trang chủ. Nếu không có nó, vào `/` sẽ ra trang trống.
-
-### Bảng route công khai
-
-| Dòng | path | Trang | Ghi chú |
-| --- | --- | --- | --- |
-| 82 | `index` | Home | `/` |
-| 83 | `blog` | Blog | |
-| 84 | `rewards` | Rewards | đổi thưởng, ai cũng xem được |
-| 85 | `leaderboard` | LeaderboardPage | |
-| 86 | `scanner` | Scanner | trái tim của sản phẩm |
-| 87 | `map` | MapPage | bản đồ điểm thu gom |
-| 88 | `partners` | Partners | |
-| 89 | `feedback` | Feedback | |
-| 91 | `guidance` | Guidance | U-02 hướng dẫn phân loại |
-| 92 | `waste` | Waste | U-03 tra cứu loại rác |
-| 94 | `join-recycler` | JoinRecycler | U-05 đăng ký làm đối tác |
-
-Các comment `U-02`, `G-01`… là **mã use case** trong tài liệu đặc tả. Chúng
-không ảnh hưởng code, chỉ để đối chiếu "yêu cầu này đã có màn hình chưa".
-
-## 3.5 Nhóm route TÀI KHOẢN (dòng 97–100)
+## 3.6 `/account/*` — route con lồng nhau
 
 ```tsx
-<Route path="account">
+<Route
+  path="account"
+  element={
+    <RequireRole roles={["user", "recycler", "staff", "admin"]}>
+      <Outlet />
+    </RequireRole>
+  }
+>
   <Route path="profile" element={<Profile />} />
+  <Route path="notifications" element={<Notifications />} />
   <Route path="password" element={<Password />} />
 </Route>
 ```
 
-Route cha **không có `element`** — nó chỉ để gom nhóm cho URL đẹp. Kết quả:
-`/account/profile`, `/account/password`. Không có `<Outlet/>` nào ở đây, nên
-đừng nhầm với layout route ở mục 3.4: layout route có `element`, route nhóm
-không có.
+`RequireRole` bọc `<Outlet />` — nghĩa là **một lần kiểm tra cho cả ba trang con**.
+Không lặp `<RequireRole>` ở từng trang. Thêm trang account mới chỉ cần một dòng
+`<Route>` bên trong.
 
-Hai trang này nằm ngoài `RequireRole`, tức **khách cũng mở được**. Bên trong
-`Profile.tsx` tự kiểm tra phiên và hiện lời mời đăng nhập nếu chưa có — cách làm
-mềm hơn so với đá thẳng về `/login`.
+⚠️ Route này nằm **bên trong** `<Route element={<Layout />}>`, nên `/account/*`
+có navbar công khai dù người đăng nhập là admin. Admin còn có `/admin/account`
+riêng (trong `AdminShell`) — xem 3.11.
 
-## 3.6 `/chat` — route có hai vai trò (dòng 103–110)
+## 3.7 `/chat` — một route, hai khung
 
 ```tsx
 <Route
-  path="chat"
   element={
     <RequireRole roles={["user", "recycler"]}>
-      <Chat />
+      <ChatWorkspaceLayout />
     </RequireRole>
   }
-/>
-```
-
-Đây là **ví dụ duy nhất** một chức năng dùng chung cho hai vai trò. Ghi nhớ cách
-đọc: `RequireRole` nhận prop `roles` là mảng; nếu phiên hiện tại không nằm trong
-mảng thì chuyển hướng. Chi tiết ở tài liệu `03`.
-
-## 3.7 Khu USER (dòng 113–122)
-
-```tsx
-<Route element={<RequireRole roles={["user"]}><Portal role="user" /></RequireRole>}>
-  <Route path="user">
-    <Route index element={<UserHome />} />
-    <Route path="handover" element={<Handover />} />
-    ...
-  </Route>
+>
+  <Route path="chat" element={<Chat />} />
 </Route>
 ```
 
-Đây là **layout route lồng hai tầng bảo vệ**:
+Route này **đứng ngoài** `<Route element={<Layout />}>` vì khung của nó do
+`ChatWorkspaceLayout` tự chọn (mục 3.2). Nếu đặt nó trong `Layout`, recycler sẽ
+bị bọc hai lần khung — navbar công khai lồng trong `AdminShell`.
 
-```
-URL /user/handover
-        │
-        ▼
- RequireRole roles=["user"]      ← tầng 1: chưa đăng nhập? sai vai trò? chặn
-        │ (đúng)
-        ▼
- Portal role="user"              ← tầng 2: sidebar + tên + nút đăng xuất
-        │
-        ▼
- <Outlet/>  →  <Handover/>       ← nội dung trang
-```
-
-Chú ý route cha `path="user"` **không có element** — nó chỉ gom URL. Cái có
-element là route bọc ngoài (không path), nên Portal bọc **mọi** trang con.
-
-Vì Portal là layout route, sidebar **không dựng lại** khi bấm giữa các mục
-Tổng quan / Bàn giao / Biên nhận.
-
-## 3.8 Khu RECYCLER (dòng 125–132)
-
-Y hệt khu user, chỉ đổi `roles={["recycler"]}` và `role="recycler"`. Bốn trang:
-`/recycler`, `/recycler/requests`, `/recycler/catalog`, `/recycler/receipt`.
-
-⚠️ Điểm dễ nhầm: `/recycler` là **đường dẫn**, `recycler` cũng là **tên vai
-trò**. Nhưng `/recycler` nằm trong `Layout` công khai (vẫn có navbar trên cùng),
-còn `/staff` và `/admin` thì không. Lý do: user/recycler là khách hàng, họ cần
-menu công khai để quay ra xem blog, bản đồ; staff/admin là người làm việc nội
-bộ, không nên thấy menu marketing.
-
-## 3.9 404 (dòng 134)
+## 3.8 Nhóm route USER (dòng 108–122)
 
 ```tsx
-<Route path="*" element={<NotFound />} />
+<Route element={<RequireRole roles={["user"]}><Outlet /></RequireRole>}>
+  <Route path="user/handover" element={<Navigate to="/chat?newHandover=1" replace />} />
+  <Route path="user/receipt" element={<Receipt />} />
+  <Route path="user/payout" element={<Payout />} />
+  <Route path="user/subscription" element={<Payout />} />
+  <Route path="user/transactions" element={<Transactions />} />
+  <Route path="user/gamification" element={<Gamification />} />
+</Route>
 ```
 
-`*` khớp **mọi thứ còn lại**. Đặt ở cuối và bên trong `Layout` để trang 404 vẫn
-có navbar — người dùng lạc đường còn đường quay về.
+- `<Navigate to="..." replace />` — không vẽ trang nào, chỉ **đổi URL**. `replace`
+  nghĩa là thay lịch sử thay vì thêm, để bấm Back không quay lại trang chuyển hướng.
+  Đây là di sản của việc chuyển chức năng "đặt lịch bàn giao" từ trang `Handover`
+  cũ sang luồng chat: URL cũ vẫn hoạt động, tự mở form tạo bàn giao trong `/chat`.
+- `/user/subscription` dùng **nhầm** `Payout` — xem ghi chú ở chương `07`.
 
-## 3.10 Khu STAFF (dòng 140–160)
+## 3.9 Nhóm route RECYCLER
+
+```tsx
+<Route
+  path="/recycler"
+  element={
+    <RequireRole roles={["recycler"]}>
+      <AdminShell role="recycler" />
+    </RequireRole>
+  }
+>
+  <Route index element={<RecyclerHome />} />
+  <Route path="requests" element={<Requests />} />
+  ...
+  <Route path="notifications" element={<Notifications />} />
+</Route>
+```
+
+Dùng `path="/recycler"` (có `/`) vì route này nằm ngoài `Layout` — không có cha
+để nối tương đối. Bên trong vẫn dùng đường dẫn con tương đối.
+
+`AdminShell role="recycler"` tự vẽ thanh đầu trang + sidebar theo `PORTAL_NAV.recycler`
+(`src/data/portal.ts`). Vì menu là place duy nhất liệt kê màn hình, **thêm route
+mà quên thêm vào `portal.ts` thì người dùng không có đường vào** — lỗi hay gặp nhất
+khi thêm trang mới.
+
+## 3.10 Nhóm route STAFF
 
 ```tsx
 <Route
   path="/staff"
   element={
-    <RequireRole roles={["staff"]}>
-      <AdminShell role="staff" />
+    <RequireRole roles={["staff", "admin"]}>
+      <StaffWorkspaceShell />
     </RequireRole>
   }
 >
@@ -392,26 +355,38 @@ có navbar — người dùng lạc đường còn đường quay về.
 </Route>
 ```
 
-Ba điểm khác biệt so với khu user:
+`roles={["staff", "admin"]}` — admin vào được để làm hộ hàng đợi. Nhưng menu
+bên trong bị **lọc theo `permissions`** của từng nhân viên (xem chương `09`,
+`10`): staff có quyền `REVIEW_AI` mới thấy mục "Duyệt AI", staff không có quyền
+thì menu ẩn mục đó **và** vào thẳng URL cũng bị `AdminShell` chặn.
 
-1. `path="/staff"` **có dấu `/`** — route tuyệt đối, đứng ngoài `Layout`.
-2. Bọc bằng `AdminShell`, không phải `Portal`.
-3. Các route con viết tương đối: `ai-review` → `/staff/ai-review`.
+## 3.11 Nhóm route ADMIN
 
-Vì `path="/staff"` nằm ngoài `Layout`, cây này **không có navbar/footer**. Đó là
-chủ ý: khu làm việc nội bộ có sidebar riêng, màn hình rộng hơn cho bảng dữ liệu.
+```tsx
+<Route
+  path="/admin"
+  element={
+    <RequireRole roles={["admin"]}>
+      <AdminShell role="admin" />
+    </RequireRole>
+  }
+>
+  <Route index element={<AdminHome />} />
+  <Route path="reports" element={<Reports />} />
+  ...
+</Route>
+```
 
-`<Route index>` = `/staff`. 11 route con còn lại là các màn hình nghiệp vụ.
+Cùng `AdminShell` với staff, khác `role` và khác bộ trang con.
 
-## 3.11 Khu ADMIN (dòng 165–186)
+## 3.12 404 và hàm `App`
 
-Cùng cấu trúc, `roles={["admin"]}`, `AdminShell role="admin"`, 13 route con.
-Khác biệt duy nhất là **tập màn hình**: dashboard, báo cáo, phân quyền, cấu hình.
+```tsx
+<Route path="*" element={<NotFound />} />
+```
 
-⚠️ Đừng sửa `roles={["admin"]}` thành `roles={["admin", "staff"]}` để "cho staff
-xem thử" — đó là mở cửa hậu, phá đúng cái phân quyền mà cả dự án đang mô phỏng.
-
-## 3.12 Hàm `App` (dòng 191–197)
+`*` khớp **mọi URL còn lại**. Đặt nó **trong** `Layout` để trang 404 vẫn có
+navbar/footer; đặt nó **sau cùng** thì không route nào khác bị che.
 
 ```tsx
 export default function App() {
@@ -423,168 +398,212 @@ export default function App() {
 }
 ```
 
-`BrowserRouter` là thứ duy nhất trong cả app **gắn với thanh địa chỉ thật**:
-
-- đọc `window.location.pathname` lần đầu;
-- nghe sự kiện `popstate` (bấm Back/Forward);
-- cung cấp hàm `navigate()` để đổi URL không tải lại trang.
-
-Nó nằm ngoài cùng vì mọi thứ bên trong đều cần biết URL hiện tại.
-
-```
-<BrowserRouter>                 ← nguồn sự thật về URL
-   <AppRoutes>                  ← bảng tra URL → trang
-      <Routes>
-         <Route element={<Layout/>}>
-            <Navbar/> <Outlet/> <Footer/>
-         </Route>
-      </Routes>
-   </AppRoutes>
-</BrowserRouter>
-```
+`BrowserRouter` đọc URL thật trên thanh địa chỉ và cung cấp context cho mọi
+`<Route>`. `AppRoutes` được tách riêng thành component có export để `check-routes.tsx`
+render được cây route thật trong `MemoryRouter` (một router giả chạy trong Node —
+xem chương `12`).
 
 ## 3.13 Toàn bộ cây route, nhìn một lần
 
 ```
-/                        
-├─ /login                 ← ngoài Layout (không navbar)
-├─ /register
-├─ /reset-password
-│
-├─ <Layout>               ← có navbar + footer + mobile tab bar
-│   ├─ /                   Home
-│   ├─ /blog               Blog
-│   ├─ /rewards            Rewards
-│   ├─ /leaderboard        Leaderboard
-│   ├─ /scanner            Scanner
-│   ├─ /map                MapPage
-│   ├─ /partners           Partners
-│   ├─ /feedback           Feedback
-│   ├─ /guidance           Guidance
-│   ├─ /waste              Waste
-│   ├─ /join-recycler      JoinRecycler
-│   ├─ /account/profile    Profile      (khách xem được)
-│   ├─ /account/password   Password
-│   ├─ /chat               RequireRole(user|recycler) → Chat
-│   ├─ /user/*             RequireRole(user) → Portal → 6 trang
-│   ├─ /recycler/*         RequireRole(recycler) → Portal → 4 trang
-│   └─ *                   404
-│
-├─ /staff/*               RequireRole(staff) → AdminShell → 12 trang
-└─ /admin/*               RequireRole(admin) → AdminShell → 14 trang
+                                    ┌─ /logout
+                                    ├─ /reset-password
+                                    ├─ <AuthLayout> ─ /login, /register
+BrowserRouter ─ <Routes> ───────────┼─ <Layout> ─────┬─ /, /blog, /blog/:slug, /rewards,
+                                                   │   /leaderboard, /scanner, /map,
+                                                   │   /feedback, /guidance, /waste,
+                                                   │   /join-recycler, /terms, /ecofacts
+                                                   ├─ /account/*   (4 vai trò)
+                                                   ├─ /user/*      (user)
+                                                   └─ *            (404)
+                                    ├─ /chat   (user, recycler — khung động)
+                                    ├─ /recycler/*  (recycler, AdminShell)
+                                    ├─ /staff/*     (staff+admin, AdminShell + quyền)
+                                    └─ /admin/*     (admin, AdminShell)
 ```
 
 ---
 
-# PHẦN 4 — `src/components/Layout.tsx` (25 dòng)
+# PHẦN 3b — `src/lazyPages.ts` (85 dòng) — chia chunk
 
-Khung của mọi trang công khai. Ngắn nhưng có 3 quyết định đáng hiểu.
+Phần mới so với bản cũ. Mục tiêu: **chỉ tải code của trang khi cần**.
+
+```ts
+import { lazy } from "react"
+import type { ComponentType } from "react"
+
+const loaders = {
+  Home: () => import("@/pages/Home"),
+  Scanner: () => import("@/pages/Scanner"),
+  // ... 52 dòng nữa, mỗi trang một dòng
+}
+
+export type PageName = keyof typeof loaders
+
+export const PAGES = Object.fromEntries(
+  (Object.keys(loaders) as PageName[]).map((name) => [
+    name,
+    lazy(loaders[name] as () => Promise<{ default: ComponentType }>),
+  ]),
+) as unknown as Record<PageName, ComponentType>
+
+export function preloadPages(): Promise<unknown> {
+  return Promise.all(Object.values(loaders).map((load) => load()))
+}
+```
+
+Đọc từng mẩu:
+
+- `() => import("@/pages/Home")` — **dynamic import**. Khác `import Home from ...`
+  ở chỗ: câu này **không chạy ngay**; nó là một *hàm* trả về `Promise`. Vite thấy
+  pattern này và tách `Home.tsx` thành một file JS riêng. Chỉ khi ai gọi hàm thì
+  trình duyệt mới tải file đó.
+- `lazy(...)` — bọc hàm import thành một component React. Khi render, React gọi
+  hàm, chờ Promise xong rồi vẽ. Trong lúc chờ, `Suspense` hiện `fallback`.
+- `Object.fromEntries(Object.keys(...).map(...))` — dựng object `PAGES` từ `loaders`
+  bằng vòng lặp, khỏi gõ tay 55 dòng `Home: lazy(...)`. Đổi lại, kiểu phải "gian
+  lận" một chút: `as unknown as Record<PageName, ComponentType>` nói với TS "tin
+  tôi, các key của `loaders` khớp đúng `PAGES`".
+- `preloadPages()` — **chỉ dùng cho test**. `check-routes.tsx` render đồng bộ
+  bằng `renderToStaticMarkup`; nếu trang còn `lazy` chưa tải xong, nó chỉ render
+  `fallback` (null) và test không thấy nội dung. `preloadPages()` gọi tải tất cả
+  trước khi render.
+
+🔍 **Vì sao phải làm thế?** Đo thật: trước khi lazy hóa, bundle đầu tiên ~1.1 MB
+vì `App.tsx` kéo cả 55 trang + Leaflet + SignalR. Người dùng chỉ mở `/` vẫn phải
+tải code của trang Admin đối soát. Sau khi tách, lần mở đầu nhẹ hơn nhiều; trang
+Admin chỉ tải khi admin thật sự vào `/admin/reconciliation`.
+
+---
+
+# PHẦN 4 — `src/components/Layout.tsx` (36 dòng)
+
+Khung của mọi trang công khai. Ngắn nhưng có 6 quyết định.
 
 ```tsx
-import { useEffect } from "react"
+import { Suspense, useEffect } from "react"
 import { Outlet, useLocation } from "react-router-dom"
+import { ensureActiveAuthSession } from "@/lib/api"
 import Navbar from "./Navbar"
 import MobileNav from "./MobileNav"
 import Footer from "./Footer"
+import VirtualTreeFab from "./VirtualTreeFab"
+
+const TREE_FAB_ROUTES = new Set(["/", "/scanner", "/map", "/rewards"])
 ```
 
-- `useLocation()` — hook đọc URL hiện tại. Trả về object có `pathname`, `search`, `hash`.
+- `useLocation()` — đọc URL hiện tại (`pathname`, `search`, `hash`).
 - `Outlet` — "cái lỗ" để trang con chui vào.
-- Ba import `./Navbar` dùng đường dẫn tương đối vì cùng thư mục `components/`.
+- `ensureActiveAuthSession()` — hàm trong `lib/api.ts`: nếu phiên được đánh dấu là
+  "từ backend", nó đối chiếu lại với `/api/v1/auth/me`, tự làm mới token nếu hết hạn.
+  Gọi ở đây vì `Layout` là chỗ mọi trang công khai đi qua, nên phiên được kiểm tra
+  đều đặn mà không trang nào phải tự làm.
+- `TREE_FAB_ROUTES` — chỉ 4 trang hiện nút cây ảo nổi. Để trong `Set` (không phải
+  mảng) vì tra cứu `Set.has` nhanh hơn `Array.includes`, và đây là code chạy mỗi
+  lần đổi route.
 
 ```tsx
 export default function Layout() {
   const { pathname } = useLocation()
+  const showTreeFab = TREE_FAB_ROUTES.has(pathname)
+  const isChatPage = pathname === "/chat"
+  const isRecyclerPortal = pathname === "/recycler" || pathname.startsWith("/recycler/")
 ```
-Destructuring: lấy đúng thuộc tính `pathname`, bỏ qua `search`/`hash` không dùng.
+
+Ba biến dẫn xuất, tính **mỗi lần render** thay vì `useState` — vì chúng luôn suy
+ra được từ `pathname`, giữ state riêng chỉ tạo nguy cơ lệch.
 
 ```tsx
   useEffect(() => {
     window.scrollTo({ top: 0 })
+    void ensureActiveAuthSession()
   }, [pathname])
 ```
-Vì sao cần: react-router **không** tự cuộn lên đầu khi đổi trang (vì nó không
-tải lại trang). Nếu đang cuộn ở cuối `/blog` rồi bấm sang `/scanner`, bạn sẽ
-thấy mình ở giữa trang scanner — rất khó chịu.
 
-`[pathname]` nghĩa là chỉ chạy lại khi **đường dẫn đổi**, không phải khi query
-đổi. Ví dụ `/waste?q=nhua` → `/waste?q=giay` không cuộn, đúng ý (chỉ đổi bộ lọc).
+- `window.scrollTo` — react-router **không** tự cuộn lên đầu khi đổi trang. Không
+  có dòng này, đang cuộn cuối `/blog` bấm sang `/scanner` sẽ thấy mình ở giữa trang.
+- `[pathname]` — chỉ chạy lại khi **đường dẫn đổi**, không phải khi query đổi.
+  `/waste?q=nhua` → `/waste?q=giay` không cuộn, đúng ý (chỉ đổi bộ lọc).
+- `void ensureActiveAuthSession()` — `void` nói với TS "tôi biết hàm này trả Promise
+  và tôi cố ý không chờ". `useEffect` không nhận hàm async, nên phải gọi kiểu này.
 
 ```tsx
   return (
-    <div className="min-h-dvh bg-page pb-20 lg:pb-0">
-```
-- `min-h-dvh` = cao tối thiểu bằng chiều cao khung nhìn (dvh xử lý đúng trên
-  mobile khi thanh địa chỉ ẩn/hiện — `vh` thì không).
-- `pb-20` = đệm dưới 80px, **để chừa chỗ cho MobileNav** đang `fixed` ở đáy.
-  Thiếu nó, tab bar che mất dòng cuối của trang.
-- `lg:pb-0` = từ desktop trở lên không cần chừa, vì MobileNav bị `lg:hidden`.
-
-```tsx
+    <div className={`min-h-dvh bg-page ${isChatPage ? "pb-[68px] lg:pb-0" : "pb-20 lg:pb-0"}`}>
       <Navbar />
       <main className="pt-[70px] md:pt-[76px]">
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </main>
-      <Footer />
+      {!isChatPage && !isRecyclerPortal && <Footer />}
+      {showTreeFab && <VirtualTreeFab />}
       <MobileNav />
+    </div>
+  )
 ```
-- `<main>` là thẻ ngữ nghĩa: nội dung chính, chỉ nên có một cái mỗi trang.
-  Screen reader dùng nó để nhảy thẳng tới nội dung.
-- `pt-[70px]` = đệm trên đúng 70px. Vì Navbar `fixed` nên nó **không chiếm chỗ**
-  trong luồng bố cục; không có padding này, nội dung sẽ chui xuống dưới navbar.
-  `md:pt-[76px]` vì navbar cao hơn 6px từ breakpoint md.
-- Thứ tự `<Outlet/>` nằm giữa Navbar và Footer là điều duy nhất khiến trang con
-  xuất hiện đúng chỗ.
 
-⚠️ Navbar, Footer, MobileNav **không** nhận prop nào. Chúng tự đọc dữ liệu từ
-`data/nav.ts` và `lib/session.ts`. Đây là "component tự phục vụ" — đổi lại,
-muốn dùng chúng ở nơi khác thì phải chấp nhận dữ liệu đi kèm.
+- `min-h-dvh` — cao tối thiểu bằng chiều cao khung nhìn. `dvh` xử lý đúng trên
+  mobile khi thanh địa chỉ ẩn/hiện; `vh` thì không.
+- `pb-20` / `pb-[68px]` — chừa chỗ cho `MobileNav` đang `fixed` ở đáy (chat cần
+  ít hơn vì có ô nhập riêng). Thiếu nó, tab bar che dòng cuối trang.
+- `<Suspense fallback={null}>` — bọc `Outlet` vì trang là `lazy`: trong lúc tải
+  chunk, hiện `null` thay vì crash. `App.tsx` cũng có một `Suspense` bọc ngoài;
+  hai lớp không thừa — lớp trong chặn flash khi **chỉ** trang con thay đổi.
+- `<Footer />` bị ẩn ở `/chat` và `/recycler/*` — chat cần toàn bộ chiều cao, khu
+  recycler có khung riêng (dù `Layout` bao ngoài ở route `/chat` của user).
+- `<VirtualTreeFab />` chỉ ở 4 trang — nút nổi cây ảo, xem chương `13`.
+
+⚠️ Navbar, Footer, MobileNav **không** nhận prop nào. Chúng tự đọc `data/nav.ts`
+và `lib/session.ts`. Đây là "component tự phục vụ" — đổi lại, muốn dùng chúng ở
+nơi khác thì phải chấp nhận dữ liệu đi kèm.
 
 ---
 
 # Tóm tắt bằng một hình
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ index.html                                                   │
-│   <div id="root"></div>                                      │
-│   <script src="/src/main.tsx">                               │
-└───────────────────────────┬─────────────────────────────────┘
-                            │ 1. tải & chạy
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ main.tsx                                                     │
-│   import "./index.css"        → Tailwind sinh toàn bộ CSS    │
-│   createRoot(#root).render(                                  │
-│     <StrictMode><App/></StrictMode>)                         │
-└───────────────────────────┬─────────────────────────────────┘
-                            │ 2. vẽ
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ App.tsx                                                      │
-│   <BrowserRouter>          → biết URL hiện tại               │
-│     <Routes>               → tra bảng                         │
-│       <Route element={<Layout/>}>                            │
-│         <Navbar/> <Outlet/> <Footer/> <MobileNav/>           │
-│       </Route>                                               │
-│     </Routes>                                                │
-│   </BrowserRouter>                                           │
-└───────────────────────────┬─────────────────────────────────┘
-                            │ 3. URL = /scanner
-                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│ pages/Scanner.tsx         → nội dung thật của trang          │
-└─────────────────────────────────────────────────────────────┘
+ BẠN GÕ /admin/reports
+        │
+        ▼
+ index.html ── nạp ──▶ main.tsx ── render ──▶ <App/>
+                                                │
+                                    BrowserRouter đọc URL
+                                                │
+                                                ▼
+                                    <Routes> khớp "/admin"
+                                                │
+                          ┌─────────────────────┴─────────────────────┐
+                          ▼                                           ▼
+                  RequireRole(admin)                          (chưa đăng nhập?)
+                    phiên có role=admin? ── không ──▶ về / + mở popup login
+                          │ có
+                          ▼
+                     <AdminShell role="admin">   ← thanh trên + sidebar
+                          │
+                          ▼
+                     <Suspense> chờ chunk Reports.tsx tải xong
+                          │
+                          ▼
+                     <Reports/> vẽ nội dung, useEffect gọi API
 ```
-
----
 
 ## Tự kiểm tra
 
-1. Vì sao `/login` không có navbar? → Vì nó khai báo **ngoài** `<Route element={<Layout/>}>`.
-2. Vì sao `<main>` có `pt-[70px]`? → Vì Navbar `fixed` không chiếm chỗ trong luồng bố cục.
-3. `/staff/ai-review` được bọc bởi những gì? → `RequireRole(staff)` → `AdminShell` → `AiReview`.
-4. Vì sao tách `AppRoutes` khỏi `App`? → Để `check-routes.tsx` test được bằng `MemoryRouter`, không cần trình duyệt thật.
-5. Xoá `import "./index.css"` ở `main.tsx` thì sao? → App vẫn chạy, mất toàn bộ CSS (Tailwind không được nạp).
+1. Vì sao `App.tsx` không `import Scanner from "@/pages/Scanner"`? → Vì import
+   tĩnh kéo code của trang vào bundle đầu; `lazyPages.ts` để mỗi trang một chunk,
+   chỉ tải khi vào route.
+2. `preloadPages()` để làm gì và ai gọi nó? → Tải trước mọi chunk cho test SSR
+   đồng bộ; chỉ `check-routes.tsx` gọi.
+3. Vì sao `/chat` nằm ngoài `<Route element={<Layout />}>`? → Vì recycler cần
+   `AdminShell`, user cần `Layout`; khung động do `ChatWorkspaceLayout` chọn, không
+   thể cố định trong `Layout`.
+4. Bỏ `pb-20` ở `Layout` thì hỏng gì? → MobileNav đang `fixed` đáy sẽ che dòng
+   cuối mọi trang trên mobile.
+5. Vì sao `RequireRole` bọc `<Outlet/>` ở `/account` thay vì bọc từng trang? →
+   Một lần kiểm tra cho cả nhóm route con; thêm trang account mới không phải lặp.
+6. Thêm một trang mới hoàn chỉnh cần sửa những file nào? → `pages/X.tsx`,
+   `lazyPages.ts` (một dòng), `App.tsx` (destructure + một `<Route>`),
+   `data/portal.ts` (nếu vào được từ menu), `check.tsx` (thêm case).
 
-**Tiếp:** [03 · Đăng nhập và phân quyền](03-phien-dang-nhap.md)
+**Tiếp:** [03 · Đăng nhập và phân quyền](03-phien-dang-nhap.md).

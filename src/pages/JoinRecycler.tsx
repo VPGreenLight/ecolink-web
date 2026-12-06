@@ -928,7 +928,7 @@ function Done({
               : "Đã lưu hàng đợi thẩm định trình duyệt"}
           </span>
           <p className="text-xs text-muted">
-            Mang mã này khi gọi 1900 8828 hoặc kiểm tra tại khu vực Nhân viên thẩm định.
+            Mang mã này khi gọi 0862502458 hoặc kiểm tra tại khu vực Nhân viên thẩm định.
           </p>
         </div>
       </div>

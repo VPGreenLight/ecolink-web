@@ -2,8 +2,12 @@
 
 Hai file nhỏ nhưng là **cửa ngõ của toàn app**:
 
-- `src/lib/session.ts` (112 dòng) — "ai đang đăng nhập", lưu ở `localStorage`
-- `src/components/RequireRole.tsx` (21 dòng) — "người này có được vào không"
+- `src/lib/session.ts` (417 dòng) — "ai đang đăng nhập", token để đâu, đồng bộ ra sao
+- `src/components/RequireRole.tsx` (32 dòng) — "người này có được vào không"
+
+> ⚠️ Bản 10/2026 dạy `session.ts` là "112 dòng, đăng nhập giả ghi tên vào
+> localStorage, không có token vì không có backend". **Tất cả đã đổi**: có backend
+> thật, có JWT, có refresh token. File dài gấp ~4 lần. Chương này viết lại hoàn toàn.
 
 ---
 
@@ -15,282 +19,268 @@ Cả app có hàng chục chỗ cần biết "ai đang đăng nhập":
 Navbar          → hiện tên + avatar, hay nút "Đăng nhập"
 MobileNav       → ẩn/hiện tab
 Portal          → hiện tên trong sidebar
-AdminShell      → hiện menu theo vai trò
-RequireRole     → quyết định cho vào hay đá ra
-Profile page    → hiện tên, email
+AdminShell      → menu + lọc theo permissions
+RequireRole     → cho vào hay đá ra
+Profile page    → tên, email, điểm xanh
+api.ts          → có Bearer token để gắn vào request không
 ```
 
-Nếu mỗi nơi tự đọc `localStorage` thì:
+Nếu mỗi nơi tự đọc `localStorage` thì mỗi lần đăng nhập phải **báo cho 6 nơi**
+biết để vẽ lại, dễ quên và dễ lệch. Giải pháp: **một nguồn sự thật duy nhất** +
+cơ chế "ai quan tâm thì đăng ký nghe". Đó là `session.ts`.
 
-- mỗi lần đăng nhập phải **báo cho 6 nơi** biết để vẽ lại → dễ quên;
-- 6 nơi đọc 6 kiểu → dữ liệu lệch nhau;
-- không ai dọn dẹp listener → rò rỉ bộ nhớ.
+## 2. Ba nơi giữ trạng thái đăng nhập (hiểu sai chỗ này là hiểu sai cả file)
 
-Giải pháp của repo: **một nguồn sự thật duy nhất** + cơ chế "ai quan tâm thì
-đăng ký nghe". Đó chính là `session.ts`.
+| Nơi giữ | Chứa gì | Sống bao lâu | Ai đọc được |
+| --- | --- | --- | --- |
+| **Biến RAM** (`inMemoryAccessToken`, `inMemoryRefreshToken`, `inMemoryExpiresAt`) | JWT + refresh token thật | Tới khi F5 / đóng tab | Chỉ JS của app |
+| **HttpOnly cookie** (`ecolink_session_active` là cờ; cookie token do backend đặt) | Token mà backend tự quản | Tới khi cookie hết hạn | Chỉ **backend** đọc; JS **không** đọc được |
+| **`localStorage`** (`ecolink:user`) | Object phiên *không bí mật*: tên, vai trò, id, email, điểm, permissions | Tới khi xoá | JS đọc được; người dùng sửa được bằng DevTools |
 
----
+🔍 **Tại sao token không nằm trong `localStorage`?** Vì `localStorage` bị mọi
+script trên trang đọc được — một lỗ XSS đánh cắp được token. Giữ token trong RAM +
+HttpOnly cookie thì JavaScript độc hại cũng không đọc được token. Đánh đổi: F5
+mất token RAM, phải dựa vào cookie để dựng lại phiên (backend trả token mới qua
+`/auth/refresh-token` hoặc `/auth/me`).
 
-## 2. `session.ts` — từng phần
+Object trong `localStorage` **không phải** thứ bảo mật: nó chỉ để giao diện biết
+"vẽ Navbar kiểu đã đăng nhập" mà không phải chờ backend trả lời. Vì sửa được bằng
+DevTools, mọi kiểm tra quyền thật phải do **backend** làm; `RequireRole` chỉ là
+lớp giao diện.
 
-### 2.1 Kiểu dữ liệu (dòng 1–19)
+## 3. `session.ts` — đọc theo từng phần
 
-```ts
-import { useSyncExternalStore } from "react"
-```
-
-Hook có sẵn của React 18+ dùng để nối React với **một kho dữ liệu nằm ngoài
-React** (ở đây là `localStorage`). Nó đảm bảo: kho đổi → component tự vẽ lại,
-không cần Context/Redux.
+### 3.1 Kiểu vai trò và hằng số (dòng 3–35)
 
 ```ts
 export type Role = "user" | "recycler" | "staff" | "admin"
-```
 
-Union type: `Role` chỉ được là một trong **đúng 4 chuỗi** này. Truyền
-`"khach"` vào là TypeScript báo đỏ ngay. Đây là cách "đóng" danh sách vai trò
-để không ai gõ sai chính tả.
-
-```ts
 export const ROLE_LABEL: Record<Role, string> = {
-  user: "Người dân",
-  recycler: "Cơ sở thu mua",
-  staff: "Nhân viên",
-  admin: "Quản trị viên",
+  user: "Người dân", recycler: "Cơ sở thu mua", staff: "Nhân viên", admin: "Quản trị viên",
 }
-```
-
-`Record<Role, string>` = "object có **đủ** 4 khoá là 4 vai trò, giá trị là chuỗi".
-Thêm vai trò thứ 5 vào `Role` mà quên thêm nhãn ở đây → TypeScript báo lỗi.
-Đó là lợi ích: **trình biên dịch nhắc bạn chỗ cần sửa**.
-
-```ts
 export const ROLE_HOME: Record<Role, string> = {
-  user: "/user",
-  recycler: "/recycler",
-  staff: "/staff",
-  admin: "/admin",
+  user: "/", recycler: "/recycler", staff: "/staff", admin: "/admin",
 }
+
+const KEY = "ecolink:user"                       // khoá localStorage cho object phiên
+export const SESSION_COOKIE_FLAG = "ecolink_session_active"
+export const COOKIE_SESSION_SENTINEL = "__cookie_auth__"
+export const COOKIE_REFRESH_SENTINEL = "__cookie_refresh__"
 ```
 
-Trang chủ của từng vai trò. Dùng ở 2 chỗ: sau khi đăng nhập, và khi `RequireRole`
-đá người sai vai trò về đúng nhà của họ.
+`Record<Role, string>` nghĩa là object **bắt buộc có đủ 4 khoá**. Thêm một vai
+trò thứ 5 vào `Role` mà quên thêm vào `ROLE_LABEL` → TypeScript báo đỏ ngay. Đây
+là lý do dùng `Record` thay vì `{ user: ..., recycler: ... }` viết suông.
 
-### 2.2 Kho dữ liệu (dòng 21–26)
+Hai câu `__cookie_auth__` / `__cookie_refresh__` là **sentinel** (giá trị đánh
+dấu), giải thích ở mục 3.5.
 
-```ts
-const KEY = "ecolink:user"
-```
-Tên khoá trong `localStorage`. Có tiền tố `ecolink:` để không đụng app khác chạy
-cùng domain (localhost:5173 hay bị dùng chung cho nhiều dự án).
+### 3.2 Bộ nhớ đệm token RAM (dòng 36–43)
 
 ```ts
+let inMemoryAccessToken: string | null = null
+let inMemoryRefreshToken: string | null = null
+let inMemoryExpiresAt: string | null = null
+let legacyPurged = false
+
 const listeners = new Set<() => void>()
-```
-Danh sách hàm "khi có thay đổi thì gọi tôi". `Set` thay vì mảng để **không đăng
-ký trùng** — cùng một component mount 2 lần cũng chỉ có 1 entry.
-
-```ts
 const emit = () => listeners.forEach((l) => l())
 ```
-Gọi tất cả người đăng ký. Tên `emit` = "phát tín hiệu".
+
+- `let` ở **cấp module** — biến tồn tại suốt phiên trang, dùng chung cho mọi
+  component. `session.ts` chỉ được import **một lần**, nên đây là "trạng thái
+  toàn cục" an toàn (không có nhiều bản sao).
+- `listeners` là `Set` chứ không phải mảng → đăng ký trùng bị loại.
+- `emit` gọi mọi listener khi có thay đổi → React vẽ lại chỗ hiển thị phiên.
+
+### 3.3 Đọc phiên từ `localStorage` (dòng 164–186)
 
 ```ts
-export type Session = { name: string; role: Role }
+function readSession(): Session | null {
+  if (typeof localStorage === "undefined") return null
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return null
+    const v = JSON.parse(raw) as Partial<Session> | null
+    if (!v || typeof v.name !== "string") return null
+    const resolvedRole: Role = ROLE_LABEL[v.role as Role]
+      ? (v.role as Role)
+      : mapBackendRole(typeof v.role === "string" ? v.role : undefined)
+    return normalizeSessionObject({ ...v, name: v.name, role: resolvedRole })
+  } catch { return null }
+}
 ```
-Phiên đăng nhập chỉ có 2 thứ: tên hiển thị và vai trò. **Không có mật khẩu,
-không có token** — vì không có backend để xác thực.
 
-### 2.3 Cái bẫy object — đọc kỹ nhất (dòng 28–40)
+Thứ tự kiểm tra quan trọng:
+
+1. `typeof localStorage === "undefined"` — **guard SSR**. Node không có
+   `localStorage`. Lúc `npm run check`, code render trên server; thiếu guard này
+   là crash ngay. (Xem chương `12`.)
+2. `JSON.parse` có thể ném lỗi nếu chuỗi bị hỏng → bọc `try`.
+3. `v?.name` kiểm tra hình dạng: `JSON.parse("null")` trả `null`, truy cập `.name`
+   trên `null` sẽ crash. Đây là **validate ở ranh giới tin cậy** — dữ liệu trong
+   `localStorage` do người dùng sửa được, không được tin.
+4. `ROLE_LABEL[v.role] ? ... : mapBackendRole(...)` — nếu `v.role` là một trong 4
+   vai trò chuẩn thì dùng; nếu không, thử chuẩn hoá từ tên backend (`Citizen`,
+   `Collector`...) rồi mới mặc định `user`. Nhờ vậy object phiên ghi bởi phiên bản
+   cũ vẫn đọc được.
+
+### 3.4 Cái bẫy `useSyncExternalStore` (dòng 142–150) — đọc kỹ nhất
 
 ```ts
 let cached: Session | null = null
 let primed = false
 ```
 
-Đây là 2 biến **nằm ngoài mọi component**, tồn tại suốt vòng đời trang. Chúng
-tồn tại chỉ để giải một bài toán rất cụ thể:
+Comment trong file ghi rõ đây **đã từng là bug thật**:
 
 > `useSyncExternalStore` so sánh kết quả `getSnapshot()` bằng `Object.is`.
->
-> - Trả về **chuỗi** `"An"` → `Object.is("An", "An")` = `true` → "không đổi".
-> - Trả về **object mới** `{ name: "An" }` mỗi lần gọi → `Object.is({}, {})` = `false`
->   → React tưởng vừa có thay đổi → render lại → gọi `getSnapshot` → object mới
->   → lại thấy đổi → render lại → … → **"Maximum update depth exceeded"** → trang trắng.
+> Trả về **object mới** mỗi lần gọi → `Object.is({}, {})` = `false` → React tưởng
+> vừa có thay đổi → render lại → gọi `getSnapshot` → object mới → lại đổi → …
+> → **"Maximum update depth exceeded"** → trang trắng.
 
-Comment trong file ghi rõ đây **đã từng là bug thật**: trước kia `session.ts`
-trả về chuỗi nên không sao; đổi sang object mà quên cache thì **mọi trang khi đã
-đăng nhập đều trắng**, vì Navbar gọi `useSession()` ở khắp nơi.
-
-Cách chữa: **chỉ đọc `localStorage` một lần**, giữ object đó trong `cached`,
-mọi lần gọi sau trả về **đúng cùng một tham chiếu**.
-
-```
-getSnapshot() lần 1  → đọc localStorage → tạo object A → cached = A → trả A
-getSnapshot() lần 2  → primed = true    → trả A          (cùng tham chiếu ✅)
-getSnapshot() lần 3  → trả A                             (cùng tham chiếu ✅)
-```
-
-`primed` = "đã nạp lần đầu chưa". Không có nó thì không phân biệt được
-"chưa nạp" với "đã nạp và kết quả là null".
-
-### 2.4 Đọc phiên (dòng 42–57)
-
-```ts
-function readSession(): Session | null {
-  if (typeof localStorage === "undefined") return null
-```
-
-`localStorage` không tồn tại trên Node. Lúc chạy `npm run check`, code được render
-trên server → phải guard. Nếu không, cả script test crash ngay dòng đầu.
-
-🔍 Tại sao guard ở **đây** mà không ở nhánh server: để `getSnapshot` và
-`getServerSnapshot` đọc **cùng một nguồn**. Nếu hai nhánh trả hai giá trị khác
-nhau, React báo lỗi lệch hydration, và mọi route có `RequireRole` render sai ở
-lần đầu.
-
-```ts
-  try {
-    const raw = localStorage.getItem(KEY)
-    if (!raw) return null
-```
-Chưa đăng nhập → không có gì → trả `null`.
-
-```ts
-    const v = JSON.parse(raw)
-```
-`localStorage` chỉ lưu **chuỗi**. Nên phải `JSON.stringify` khi ghi và
-`JSON.parse` khi đọc. `JSON.parse` ném lỗi nếu chuỗi hỏng → cần `try`.
-
-```ts
-    if (typeof v?.name !== "string") return null
-```
-Kiểm tra hình dạng dữ liệu. `v?.name` vì `JSON.parse("null")` trả `null`, truy
-cập `.name` trên null sẽ crash. Đây là **validate ở ranh giới tin cậy**: dữ liệu
-trong `localStorage` do người dùng sửa được bằng DevTools, không được tin.
-
-```ts
-    return { name: v.name, role: ROLE_LABEL[v.role as Role] ? (v.role as Role) : "user" }
-```
-Dòng dài nhất file, tách ra:
-
-| Phần | Nghĩa |
-| --- | --- |
-| `ROLE_LABEL[v.role as Role]` | tra nhãn; nếu `v.role` không phải vai trò hợp lệ thì `undefined` |
-| `? (v.role as Role)` | hợp lệ → dùng đúng vai trò đó |
-| `: "user"` | không hợp lệ → hạ xuống quyền thấp nhất |
-| `as Role` | ép kiểu, vì TypeScript không biết `v.role` là gì (nó là `any`) |
-
-Đây là **fail-safe**: ai sửa `localStorage` thành `role: "superadmin"` cũng chỉ
-thành `user`, không leo thang được.
-
-```ts
-  } catch {
-    return null
-  }
-```
-`catch` không có tham số (ES2019) — không cần biết lỗi gì, hỏng thì coi như
-chưa đăng nhập.
-
-### 2.5 Xoá đệm (dòng 59–63)
-
-```ts
-function invalidate() {
-  cached = null
-  primed = false
-}
-```
-
-"Quên đi, lần sau đọc lại từ `localStorage`". Bắt buộc gọi sau mỗi lần ghi/xoá,
-nếu không `getSnapshot` vẫn trả object cũ và giao diện không đổi.
-
-### 2.6 `getSession` (dòng 65–71)
+Cách chữa: `getSession()` chỉ đọc `localStorage` **một lần**, giữ object đó trong
+`cached`, mọi lần gọi sau trả về **đúng cùng một tham chiếu**:
 
 ```ts
 export function getSession(): Session | null {
-  if (!primed) {
-    cached = readSession()
-    primed = true
-  }
+  if (!legacyPurged) { legacyPurged = true; purgeLegacyTokenStorage() }
+  if (!primed) { cached = readSession(); primed = true }
   return cached
 }
 ```
 
-Đọc kiểu **lazy + memo**: lần đầu mới đọc `localStorage`, các lần sau trả cache.
-Đây là hàm được truyền vào `useSyncExternalStore` làm `getSnapshot`, nên nó
-**phải** trả cùng một tham chiếu khi dữ liệu không đổi.
+`primed` = "đã nạp lần đầu chưa". Không có nó thì không phân biệt được "chưa nạp"
+(và `cached` là `null` tình cờ) với "đã nạp, kết quả là `null`".
 
-Nó cũng được `export` để chỗ khác dùng trực tiếp (ví dụ trong hàm xử lý sự kiện,
-nơi không cần hook).
-
-### 2.7 Đăng nhập / đăng xuất (dòng 73–83)
+Mỗi khi phiên đổi, `invalidate()` xoá đệm để lần đọc sau nạp lại:
 
 ```ts
-export function signIn(name: string, role: Role = "user") {
-  localStorage.setItem(KEY, JSON.stringify({ name, role }))
+export function invalidate() { cached = null; primed = false }
+```
+
+### 3.5 `getAccessToken` / `getRefreshToken` — trả sentinel thay vì token thật
+
+```ts
+export function getAccessToken(): string | null {
+  if (inMemoryAccessToken) return inMemoryAccessToken
+  if (hasSessionCookieFlag() || getSession()?.fromBackend) {
+    return COOKIE_SESSION_SENTINEL
+  }
+  return null
+}
+```
+
+Đây là chỗ khó nhất của file. Ba tình huống:
+
+1. **Vừa đăng nhập trong tab này** → token thật nằm trong RAM → trả token thật.
+2. **F5 trang** → RAM trống, nhưng có cookie phiên → backend mới là nơi giữ token
+   thật. `getAccessToken` trả `"__cookie_auth__"` — một **dấu hiệu**, không phải
+   token. `api.ts` đọc dấu hiệu này biết "đừng tự gắn `Bearer` vào", cứ gửi kèm
+   cookie (`credentials: "include"`), backend sẽ tự xác thực.
+3. **Chưa đăng nhập** → trả `null`.
+
+`getRefreshToken` làm y hệt với `"__cookie_refresh__"`. Nhờ hai sentinel này,
+`api.ts` biết khi nào **không** được tự gửi body `{ refreshToken }` (vì token nằm
+trong cookie, không có giá trị chuỗi để gửi).
+
+### 3.6 Đọc vai trò từ trong JWT (dòng 239–270)
+
+```ts
+export function getJwtRole(token?: string | null): Role | null {
+  if (!isRealJwt(token)) return null
+  const parts = token!.split(".")
+  const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/")
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")
+  const payload = JSON.parse(atob(padded))
+  const rawRole = payload.role ?? payload["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"]
+  ...
+}
+```
+
+JWT có 3 phần `header.payload.signature`, mỗi phần base64url. Hàm này **giải mã
+payload** (phần giữa) để đọc claim `role` — **không xác minh chữ ký** (chữ ký
+chỉ backend kiểm được). Mục đích: phát hiện "token trong RAM ghi vai trò cũ,
+trong khi phiên ghi vai trò mới" (ví dụ admin vừa được nâng quyền). `api.ts` dùng
+phát hiện này để xoay token khi gặp `403` do vai trò cũ.
+
+Chi tiết base64url: JWT dùng `-` `_` thay cho `+` `/`, và bỏ dấu `=` đệm. Phải
+đổi lại trước `atob`, và đệm `=` cho đủ bội số 4. `atob` chỉ có trong trình duyệt
+→ có guard `typeof atob !== "function"`.
+
+### 3.7 Ghi phiên: `signIn`, `updateSession`, `setAuthTokens`
+
+```ts
+export function signIn(name: string, role: Role = "user", extra?: SessionExtra) {
+  if (typeof localStorage === "undefined") return
+  localStorage.setItem(KEY, JSON.stringify(normalizeSessionObject({ ...(extra ?? {}), name, role })))
   invalidate()
   emit()
 }
 ```
 
-Ba bước, **thứ tự quan trọng**:
+Quy trình 3 bước luôn lặp lại: **ghi → `invalidate()` → `emit()`**. Thiếu
+`invalidate` thì `getSession` trả đệm cũ; thiếu `emit` thì React không vẽ lại.
 
-```
-1. ghi localStorage        ← nguồn sự thật đổi
-2. invalidate()            ← xoá cache, lần đọc sau thấy dữ liệu mới
-3. emit()                  ← báo React "vẽ lại đi"
-```
-
-Nếu đảo 2 và 3: React được báo, gọi `getSnapshot`, nhưng cache cũ vẫn còn →
-trả dữ liệu cũ → **không có gì thay đổi** → phải F5 mới thấy.
-
-`role: Role = "user"` = tham số mặc định: gọi `signIn("An")` thì role là `"user"`.
-Shorthand `{ name, role }` = `{ name: name, role: role }`.
+`updateSession(patch)` gộp thêm một mẩu vào phiên hiện có — dùng khi backend trả
+`currentGreenPoints` mới sau khi đổi quà:
 
 ```ts
-export function signOut() {
+const prevJson = JSON.stringify(normalizeSessionObject(current))
+const nextJson = JSON.stringify(next)
+if (prevJson === nextJson) return   // không đổi thì thôi, khỏi emit
+```
+
+So sánh chuỗi JSON trước khi ghi là một tối ưu: nếu backend trả cùng dữ liệu mỗi
+lần poll, không được gây vòng render vô tận.
+
+`setAuthTokens` lưu token vào RAM **và** bật cookie cờ:
+
+```ts
+export function setAuthTokens({ accessToken, refreshToken, expiresAt }) {
+  purgeLegacyTokenStorage()
+  if (accessToken) inMemoryAccessToken = accessToken
+  ...
+  setSessionCookieFlag(true)
+}
+```
+
+`purgeLegacyTokenStorage()` xoá các khoá token cũ (`ecolink:token`, `ecolink:jwt:*`)
+từ phiên bản trước — dọn rác một lần khi khởi động.
+
+### 3.8 Đăng xuất
+
+```ts
+export function clearAuthStorage() {
+  inMemoryAccessToken = null
+  inMemoryRefreshToken = null
+  inMemoryExpiresAt = null
+  setSessionCookieFlag(false)        // xoá cờ cookie
+  purgeLegacyTokenStorage()
   localStorage.removeItem(KEY)
+  localStorage.removeItem("ecolink:m12_entitlements")
+  window.dispatchEvent(new Event("ecolink:auth-cleared"))
   invalidate()
   emit()
 }
-```
-Y hệt, chỉ khác là xoá khoá. Cố tình **không** `localStorage.clear()` — lệnh đó
-xoá sạch mọi thứ của mọi app cùng domain.
 
-### 2.8 Cầu nối với React (dòng 85–103)
-
-```ts
-function subscribe(onChange: () => void) {
-  listeners.add(onChange)
-```
-
-React gọi `subscribe` khi component mount, truyền vào hàm `onChange` của nó.
-Ta ghi hàm đó vào `Set`.
-
-```ts
-  const onStorage = () => {
-    invalidate()
-    onChange()
-  }
-  window.addEventListener("storage", onStorage)
-```
-Sự kiện `storage` của trình duyệt bắn ra ở **tab khác** khi `localStorage` đổi
-(tab đang sửa không nhận được sự kiện này). Nhờ vậy mở 2 tab, đăng nhập ở tab A
-thì tab B tự cập nhật.
-
-🔍 Comment trong file nhấn mạnh: phải `invalidate()` **trước** `onChange()`.
-Nếu báo trước rồi mới xoá cache, React sẽ so sánh với giá trị cũ và "vỡ".
-
-```ts
-  return () => {
-    listeners.delete(onChange)
-    window.removeEventListener("storage", onStorage)
+export function signOut() {
+  const prevRefresh = getRefreshToken()
+  const prevAccess = getAccessToken()
+  clearAuthStorage()
+  if (typeof window !== "undefined" && logoutHook && (prevRefresh || prevAccess)) {
+    try { logoutHook(prevRefresh, prevAccess) } catch { /* không chặn UI */ }
   }
 }
 ```
-Hàm dọn dẹp. React gọi nó khi component unmount. Không dọn thì `Set` giữ tham
-chiếu tới component đã chết → rò rỉ bộ nhớ, và `emit` gọi vào component đã gỡ →
-cảnh báo.
+
+- `ecolink:auth-cleared` là sự kiện DOM để module khác (ví dụ gói dịch vụ) biết
+  mà dọn state.
+- `logoutHook` được đăng ký từ `authApi.ts` qua `registerLogoutHook(...)` — gọi
+  `POST /auth/logout` để **thu hồi refresh token trên server**. Bọc `try` vì mất
+  mạng không được chặn người dùng thoát giao diện.
+
+### 3.9 `useSession()` và đồng bộ giữa các tab
 
 ```ts
 export function useSession() {
@@ -298,211 +288,116 @@ export function useSession() {
 }
 ```
 
-Ba tham số:
-
-| Tham số | Khi nào React dùng |
-| --- | --- |
-| `subscribe` | một lần khi mount, để biết khi nào cần kiểm tra lại |
-| `getSession` | mỗi lần cần giá trị hiện tại (client) |
-| `getSession` (lặp lại) | lúc render trên server (SSR) |
-
-Truyền cùng một hàm cho cả hai vì ta muốn server và client đọc **cùng logic** —
-chính là điều `readSession` đã lo bằng guard `typeof localStorage`.
+Đối số thứ 3 `getSession` là **getServerSnapshot** — dùng khi render trên server.
+Truyền cùng một hàm với `getSnapshot` là **cố ý**: hai nhánh trả cùng kết quả,
+tránh React báo lệch hydration.
 
 ```ts
-export function useUser() {
-  return useSession()?.name ?? ""
+function subscribe(onChange: () => void) {
+  listeners.add(onChange)
+  const onStorage = () => { invalidate(); onChange() }
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage)
+  return () => { listeners.delete(onChange); window.removeEventListener("storage", onStorage) }
 }
-export function useRole(): Role | null {
-  return useSession()?.role ?? null
-}
 ```
-Hai hook tiện dụng: component chỉ cần tên thì không phải xử lý object.
-`?? ""` để kiểu trả về luôn là `string`, không phải `string | undefined` — đỡ
-phải kiểm tra null ở nơi dùng.
 
-### 2.9 Toàn cảnh session.ts
-
-```
-                    ┌──────────────────────────────┐
-   localStorage ───▶│ readSession()  (đọc 1 lần)    │
-   "ecolink:user"   └──────────────┬───────────────┘
-                                   │ Session | null
-                                   ▼
-                          ┌─────────────────┐
-                          │ cached + primed │  ← bộ đệm tham chiếu
-                          └────────┬────────┘
-                                   │ getSession()
-              ┌────────────────────┼────────────────────┐
-              ▼                    ▼                    ▼
-        useSession()          useUser()            useRole()
-              │
-              ▼
-    useSyncExternalStore(subscribe, getSession, getSession)
-              │
-              │  subscribe đăng ký vào listeners
-              ▼
-    ┌──────────────────────────────────────────┐
-    │ signIn() / signOut() / tab khác đổi      │
-    │      → invalidate() → emit()             │
-    └──────────────────┬───────────────────────┘
-                       │ gọi mọi listener
-                       ▼
-        Navbar, Portal, RequireRole… vẽ lại
-```
+`storage` event bắn khi **tab khác** sửa `localStorage`. Không nghe nó, đăng nhập
+ở tab A thì tab B vẫn hiện "Đăng nhập". Phải `invalidate()` **trước** `onChange()`
+— nếu báo trước, React so giá trị đệm cũ với chính nó và không thấy đổi.
 
 ---
 
-## 3. `RequireRole.tsx` — từng dòng
+## 4. `RequireRole.tsx` — chốt chặn 32 dòng
 
 ```tsx
-import { Navigate } from "react-router-dom"
-import { ROLE_HOME, useSession, type Role } from "@/lib/session"
-```
-
-`Navigate` là component "đổi URL ngay khi được vẽ". `type Role` = chỉ import
-kiểu, không sinh code lúc chạy (bắt buộc vì `verbatimModuleSyntax: true`).
-
-```tsx
-export default function RequireRole({
-  roles,
-  children,
-}: {
+export default function RequireRole({ roles, children }: {
   roles: readonly Role[]
   children: React.ReactNode
 }) {
-```
+  const session = useSession() ?? getSession()
+  const sessionIdentity = session
+    ? `${session.id ?? session.username ?? session.name}:${session.role}`
+    : null
 
-Nhận 2 props:
+  useEffect(() => {
+    if (typeof window === "undefined") return        // không chạy trên SSR
+    if (!sessionIdentity) { openAuthPopup("login", false); return }
+    void ensureActiveAuthSession()
+  }, [sessionIdentity])
 
-- `roles` — danh sách vai trò được vào. `readonly` = không sửa mảng.
-- `children` — nội dung cần bảo vệ (là các `<Route>` con).
-
-```tsx
-  const session = useSession()
-  if (!session) return <Navigate to="/login" replace />
-```
-
-Chưa đăng nhập → về `/login`.
-
-`replace` rất quan trọng: nó **thay** entry hiện tại trong history thay vì thêm
-entry mới. Không có `replace`, người dùng bấm Back sẽ quay lại đúng trang vừa bị
-chặn → lại bị đá về login → **vòng lặp Back không thoát được**.
-
-```tsx
+  if (!session) return <Navigate to="/" replace />
   if (!roles.includes(session.role)) return <Navigate to={ROLE_HOME[session.role]} replace />
-```
-
-Đã đăng nhập nhưng sai vai trò → về trang chủ **của vai trò đó**. Ví dụ `staff`
-gõ `/admin` → về `/staff`, không phải `/login`. Như vậy không ai bị "đăng xuất"
-chỉ vì gõ nhầm URL.
-
-```tsx
   return <>{children}</>
 }
 ```
 
-`<>...</>` = Fragment: trả nhiều phần tử mà không tạo thẻ HTML thừa. Ở đây
-`children` thường là một `<Route>` nên Fragment chỉ để thoả quy tắc "một gốc".
+Bốn quyết định:
 
-### 3.1 Chuyện bảo mật — đọc kỹ
+1. **`useSession() ?? getSession()`** — `useSession` đăng ký re-render; `getSession`
+   là phương án khi hook chưa có. Thực tế hiếm khi cần `??`, nhưng giữ cho chắc.
+2. **`sessionIdentity`** là chuỗi `id/username:tên` — dùng làm dependency thay vì
+   cả object `session`. Object đổi tham chiếu mỗi lần `emit` dù nội dung không
+   đổi; chuỗi thì ổn định. `useEffect` không chạy thừa.
+3. **Chưa đăng nhập** → `<Navigate to="/" replace />` **và** `openAuthPopup("login")`.
+   Người dùng bị đưa về trang chủ, nhưng đồng thời thấy popup đăng nhập — không
+   bị "biến mất không lời giải thích".
+4. **Sai vai trò** → về `ROLE_HOME[vai trò của chính họ]`, không phải `/`. Admin
+   vào `/user/receipt` sẽ về `/admin`, đúng khu của mình.
 
-Comment trong file nói thẳng:
-
-> Đây chỉ là chốt chặn phía client… Bảo mật thật phải nằm ở backend.
-
-Vì sao: toàn bộ code chạy trên máy người dùng. Ai mở DevTools cũng sửa được
-`localStorage`, thậm chí sửa luôn JavaScript. `RequireRole` chỉ ngăn **người
-dùng bình thường** bấm nhầm, không ngăn được kẻ tấn công.
-
-Trong một hệ thống thật, mỗi API phải tự kiểm tra token và quyền. Nếu không,
-"phân quyền" chỉ là trang trí — đó chính là điều comment cảnh báo.
-
-⚠️ Đừng vì thế mà bỏ `RequireRole`. Nó vẫn cần cho UX: không ai muốn thấy màn
-hình trống rồi bị đá ra sau 2 giây.
+⚠️ `if (!session)` đứng **sau** `useEffect` là bắt buộc: hook phải gọi trước mọi
+`return` có điều kiện (Quy tắc Hook của React). Đảo thứ tự → lỗi "Rendered more
+hooks than during the previous render".
 
 ---
 
-## 4. Luồng đầy đủ: từ gõ tên đến vào dashboard
+## 5. Luồng một lần đăng nhập
 
 ```
-① Người dùng mở /login, gõ "An", chọn "Quản trị viên", bấm Đăng nhập
+ Người dùng bấm "Đăng nhập"
         │
         ▼
-② Login.tsx gọi signIn("An", "admin")
+ openAuthPopup("login")            popupAuth.ts — mở cửa sổ nhỏ
         │
-        ├─ localStorage.setItem("ecolink:user", '{"name":"An","role":"admin"}')
-        ├─ invalidate()      → cached = null
-        └─ emit()            → gọi mọi listener
+        ▼ (trong popup)
+ AuthForm.tsx gọi POST /api/v1/auth/login
+        │  backend trả { accessToken, refreshToken, user } + Set-Cookie
+        ▼
+ setAuthTokens(...)   → token vào RAM, bật cookie cờ
+ signIn(user.fullName, role, {...}) → object vào localStorage, emit
+ postMessage({ type: "AUTH_SUCCESS", role }) → cửa sổ chính
+        │
+        ▼ (cửa sổ chính)
+ GlobalAuthListener (App.tsx) hứng message
         │
         ▼
-③ useSyncExternalStore trong Navbar/Portal/RequireRole được báo
-        │
-        ├─ gọi getSession() → đọc lại localStorage → object mới
-        └─ thấy tham chiếu khác → render lại
+ syncSessionState() → getSession() mới → navigate(ROLE_HOME[role])
         │
         ▼
-④ Login.tsx gọi navigate(ROLE_HOME["admin"]) → "/admin"
-        │
-        ▼
-⑤ Routes khớp "/admin"
-        │
-        ▼
-⑥ <RequireRole roles={["admin"]}>
-        ├─ useSession() → { name:"An", role:"admin" }
-        ├─ session != null            ✅
-        └─ ["admin"].includes("admin") ✅
-        │
-        ▼
-⑦ <AdminShell role="admin"> → <AdminHome/>
-        │
-        ▼
-⑧ Navbar đổi thành avatar "AN" + menu tài khoản
+ RequireRole thấy có phiên → cho vào; Navbar đổi thành avatar + tên
 ```
 
-### Còn khi bấm Đăng xuất
+## 6. Năm điều dễ hiểu sai
 
-```
-signOut()
-  ├─ localStorage.removeItem("ecolink:user")
-  ├─ invalidate()
-  ├─ emit()
-  └─ navigate("/")
-        │
-        ▼
-RequireRole ở route hiện tại chạy lại → session = null → <Navigate to="/login" replace/>
-```
+| Hiểu sai | Đúng |
+| --- | --- |
+| "Token lưu trong `localStorage`" | Token thật ở **RAM + HttpOnly cookie**. `localStorage` chỉ giữ object phiên hiển thị. |
+| "`RequireRole` bảo mật app" | Nó chỉ chặn **giao diện**. Sửa `localStorage` qua DevTools là vào được UI — nhưng mọi API vẫn do backend kiểm quyền. |
+| "`getAccessToken` luôn trả JWT" | Có thể trả sentinel `"__cookie_auth__"` khi token nằm trong cookie. |
+| "Đăng xuất chỉ cần xoá `localStorage`" | Phải xoá RAM + cookie cờ + gọi `logoutHook` để thu hồi refresh token trên server. |
+| "`useSession` trả object mới mỗi lần" | Phải trả **cùng tham chiếu** khi không đổi, nếu không React lặp vô tận (mục 3.4). |
 
-Trong thực tế `Portal` và `AdminShell` gọi `signOut()` rồi `navigate("/")` luôn,
-nên hiếm khi thấy cảnh bị đá. Nhưng cơ chế vẫn ở đó làm lưới an toàn.
+## Tự kiểm tra
 
----
+1. Vì sao token không lưu trong `localStorage`? → XSS đọc được `localStorage`;
+   RAM + HttpOnly cookie thì script trang không đọc được token.
+2. F5 trang thì phiên được dựng lại thế nào? → RAM trống, nhưng cookie còn; trang
+   gọi `/auth/me` (hoặc `/auth/refresh-token` khi 401) để backend cấp token mới.
+3. `COOKIE_SESSION_SENTINEL` để làm gì? → Đánh dấu "token ở cookie", để `api.ts`
+   không gắn `Bearer` giả và không gửi body refresh token rỗng.
+4. Vì sao `getSession` phải đệm kết quả? → `useSyncExternalStore` so sánh tham
+   chiếu; trả object mới mỗi lần → render vô tận → trang trắng.
+5. `RequireRole` khác gì `AdminShell` trong việc chặn quyền? → `RequireRole` chặn
+   cả nhóm route theo **vai trò**; `AdminShell` lọc thêm theo **`permissions`** của
+   từng nhân viên (chương `09`).
 
-## 5. Vì sao không dùng Context?
-
-React có `useContext` — cách "chuẩn" để chia sẻ state. Vì sao repo chọn
-`useSyncExternalStore`?
-
-| | Context | useSyncExternalStore |
-| --- | --- | --- |
-| Cần bọc `<Provider>` ở gốc | ✅ | ❌ |
-| Đọc được **ngoài** component (trong hàm thường) | ❌ | ✅ (`getSession`) |
-| Đồng bộ giữa các tab | phải tự viết | có sẵn qua `storage` |
-| Số dòng | ~15 | ~40 |
-| Dễ hiểu với người mới | ✅ | ❌ |
-
-Repo chọn cách thứ hai vì cần `getSession()` gọi được trong hàm xử lý sự kiện và
-trong `check.tsx`. Đánh đổi là `session.ts` khó đọc hơn — bù lại nó là **file
-duy nhất** trong toàn dự án phải hiểu cơ chế này.
-
----
-
-## 6. Tự kiểm tra
-
-1. Vì sao phải có `cached`? → Vì `useSyncExternalStore` so sánh bằng `Object.is`; trả object mới mỗi lần sẽ gây vòng lặp render vô hạn.
-2. Vì sao `invalidate()` phải chạy **trước** `emit()`? → Để lần đọc ngay sau khi được báo đã thấy dữ liệu mới, không thấy cache cũ.
-3. Sửa `localStorage` thành `role: "admin"` khi đang là user thì sao? → Đúng, bạn vào được `/admin` — nhưng đó chính là lý do comment nói bảo mật thật phải ở backend.
-4. Vì sao `<Navigate replace>` chứ không phải `<Navigate>`? → Để nút Back không quay lại trang vừa bị chặn, tránh vòng lặp.
-5. Vì sao `readSession` kiểm tra `typeof localStorage === "undefined"`? → Vì `npm run check` render trên Node, nơi không có `localStorage`.
-
-**Tiếp:** `04 · Khung giao diện` (Navbar, MobileNav, Footer, Portal, AdminShell).
+**Tiếp:** [03b · Cửa vào: đăng nhập, đăng ký, đặt lại mật khẩu](03b-cua-vao-dang-nhap.md).

@@ -45,12 +45,12 @@
 ## §3. CV: 5 gạch đầu dòng mẫu cho dự án này
 
 ```
-EcoLink — Web app thu gom & tái chế (dự án cá nhân)
-• React + TypeScript + Vite + Tailwind CSS; 51 màn hình, 4 vai trò (người dùng/nhà thu mua/nhân viên/quản trị)
-• Thiết kế tầng dữ liệu tập trung (một nguồn sự thật) giúp 13 file dữ liệu phục vụ toàn app, dễ tùy biến không cần sửa giao diện
-• Viết 2 bộ kiểm thử tự động (94 phép kiểm) cho màn hình và route; phát hiện & xử lý lỗi sinh mã trùng bằng cách dùng mã lớn nhất thay vì độ dài danh sách
-• Chú trọng WCAG: điều hướng bàn phím đầy đủ, aria cho màn hình đọc, hỗ trợ prefers-reduced-motion
-• Sẵn sàng nối backend: đang học Node.js/PostgreSQL để chuyển dữ liệu tĩnh sang API thật
+EcoLink — Frontend nền tảng thu gom & tái chế (dự án nhóm, 2 repo FE/BE)
+• React 19 + TypeScript + Vite 8 + Tailwind CSS v4; ~55 màn hình, 4 vai trò (người dân/cơ sở thu mua/nhân viên/quản trị), RBAC theo permission
+• Lớp API tự viết (api.ts + 18 client module): chuẩn hoá ApiResponse<T>, refresh token single-flight khi 401, dò cổng dự phòng; nối backend .NET qua REST + SignalR (chat & thông báo thời gian thực)
+• Phiên đăng nhập an toàn: JWT/refresh token giữ trong RAM + HttpOnly cookie, không lưu token ở localStorage; trạng thái phiên qua useSyncExternalStore có đệm tham chiếu (chống vòng render vô hạn)
+• Lazy-load từng route (mỗi trang một chunk) và viết 2 script kiểm thử SSR render thật (60 trang + cây route 4 vai trò), gồm test chống bug "trắng màn hình" do getSnapshot trả object mới
+• Chú trọng WCAG: tương phản màu đo theo AA, điều hướng bàn phím, aria, prefers-reduced-motion
 ```
 
 ---
@@ -79,7 +79,7 @@ EcoLink — Web app thu gom & tái chế (dự án cá nhân)
 15. **Hàm trong JS là "công dân hạng nhất" nghĩa là gì?** Truyền được như giá trị: `onClick={() => ...}` là bỏ một hàm vào thuộc tính.
 16. **Vì sao khi đổi state phải tạo giá trị mới (`setCount(count + 1)`) mà không sửa trực tiếp?** React so sánh "cũ vs mới" để biết cần vẽ lại; sửa chui thì nó không thấy.
 17. **`setTimeout` / Promise để làm gì?** Việc xảy ra "sau đó" — không chặn giao diện. *Dự án: `Scanner` giả lập AI "suy nghĩ vài giây".*
-18. **`localStorage` là gì, được nhớ đến khi nào?** Ngăn kéo của trình duyệt, tồn tại qua F5 cho tới khi xoá. *Dự án: nhớ "bạn đang đăng nhập vai gì" (`ecolink:user`).*
+18. **`localStorage` là gì, được nhớ đến khi nào?** Ngăn kéo của trình duyệt, tồn tại qua F5 cho tới khi xoá. *Dự án: giữ object phiên (`ecolink:user`: tên, vai trò, điểm); **token thì KHÔNG** — token ở RAM + HttpOnly cookie để chống XSS.*
 
 ### TypeScript (4 câu)
 19. **Dùng TS thay JS để làm gì?** Bắt lỗi kiểu lúc viết code, tự gợi ý chính xác; lỗi sớm rẻ hơn lỗi muộn.
@@ -95,7 +95,7 @@ EcoLink — Web app thu gom & tái chế (dự án cá nhân)
 27. **Controlled input là gì?** Ô nhập lấy giá trị từ state (`value`) và cập nhật state khi gõ (`onChange`) — state là "nguồn sự thật" duy nhất.
 28. **"Nâng state lên" (lifting state up) là gì?** Khi hai component cần chung một state, để state ở cha gần nhất rồi truyền xuống. *Dự án: bộ lọc nhóm ở trang hướng dẫn điều khiển cả danh sách.*
 29. **`useEffect` dùng khi nào? Hàm dọn dẹp để làm gì?** Chạy việc sau khi vẽ (hẹn giờ, theo dõi sự kiện); hàm dọn dẹp chạy khi rời trang để tắt hẹn giờ tránh "rác". *Dự án: `Scanner` clearTimeout khi rời trang.*
-30. **Context API hoặc Redux khi nào cần?** Khi nhiều nơi xa nhau cùng cần một mớ dữ liệu chung. *Dự án: chưa cần — phiên đăng nhập đi qua một hook + localStorage là đủ; đây là lựa chọn có chủ ý, nói ra khi phỏng vấn rất điểm cộng.*
+30. **Context API hoặc Redux khi nào cần?** Khi nhiều nơi xa nhau cùng cần một mớ dữ liệu chung và việc truyền props quá sâu. *Dự án: chỉ một trạng thái dùng chung là phiên đăng nhập — `session.ts` dùng `useSyncExternalStore` thay cho Context; phần còn lại là state cục bộ trong từng trang. Đây là lựa chọn có chủ ý: không kéo Redux cho một state.*
 31. **React Router: layout route là gì?** Một route bọc chung (navbar/footer) để các route con thay nhau hiện qua `Outlet`. *Dự án: `<Route element={<Layout />}>` bọc toàn bộ trang công khai; khu nội bộ có "khung" riêng.*
 32. **Cách chặn người chưa đăng nhập?** Component guard: kiểm tra vai trò, không đủ thì chuyển hướng. *Dự án: `RequireRole`.* (Điểm cần nói thật: chặn phía trình duyệt chỉ để "đúng luồng giao diện" — chặn thật phải ở backend.)
 
@@ -113,13 +113,26 @@ EcoLink — Web app thu gom & tái chế (dự án cá nhân)
 
 ---
 
-## §5. Nói về phần "chưa có backend" mà không tự dìm mình
+## §5. Nói về phần bạn KHÔNG tự làm một mình (backend / hạ tầng)
 
-Công thức 3 nhịp — **thừa nhận → vì sao hợp lý → đang làm gì tiếp**:
+⚠️ **Bản cũ của mục này dạy cách nói "dự án chưa có backend". Câu đó giờ SAI** —
+dự án đã nối backend .NET thật từ 04/11. Nói "chưa có backend" trong phỏng vấn sẽ
+khiến người phỏng vấn nghĩ bạn không biết code của chính mình.
 
-> "Đúng, dữ liệu hiện là tĩnh trong file và phiên đăng nhập là mô phỏng — mục tiêu của phiên bản này là hoàn thiện **trải nghiệm và luồng nghiệp vụ**. Phần tôi chủ động làm trước khi có backend chính là: tách dữ liệu thành một nguồn sự thật duy nhất, viết kiểm thử, và một bảng route rõ ràng — nghĩa là khi nối API, tôi chỉ đổi tầng dữ liệu, giao diện gần như giữ nguyên. Đó chính là việc tôi đang làm tiếp với Node.js và PostgreSQL."
+Công thức 3 nhịp — **nói rõ bạn làm gì → phần nào là phối hợp/người khác → bạn hiểu
+tới đâu**:
 
-Ghi nhớ: người phỏng vấn fresher **không** trông đợi app có backend thật. Họ trông đợi bạn *hiểu mình có gì*, *vì sao làm vậy*, và *học tiếp thế nào*.
+> "Phần tôi trực tiếp xây là **frontend**: lớp API tự viết (chuẩn hoá phản hồi, refresh
+> token single-flight, dò cổng), toàn bộ màn hình và luồng nghiệp vụ cho 4 vai trò,
+> RBAC theo permission, và hai script kiểm thử SSR render thật. Backend (.NET + PostgreSQL/
+> PostGIS) là repo riêng của nhóm; tôi làm việc với hợp đồng API của nó: đọc DTO, xử lý
+> mã lỗi, tích hợp SignalR cho chat/thông báo thời gian thực. Với phần tôi chưa tự viết
+> (migration, PostGIS `ST_DWithin`, huấn luyện model), tôi hiểu mục đích và cách nó
+> ảnh hưởng tới frontend, và nói thẳng đâu là phần tôi cần học thêm."
+
+Ghi nhớ: người phỏng vấn trân trọng người **nói đúng ranh giới việc mình làm** và
+**hiểu sâu phần mình làm** hơn là người nhận vơ tất cả. Biết rõ "cái này do nhóm làm,
+tôi hiểu nó thế này" là điểm cộng, không phải điểm trừ.
 
 ---
 

@@ -58,6 +58,6 @@ export const FAQ = [
   },
   {
     q: "Cần hỗ trợ khẩn cấp ngoài giao dịch?",
-    a: "Vui lòng gọi hotline 1900 8828 (8:00 - 18:00) hoặc gửi email về hotro@ecolink.vn để được điều phối viên hỗ trợ trực tiếp.",
+    a: "Vui lòng gọi hotline 0862502458 (8:00 - 18:00) hoặc gửi email về giangnd.dev@gmail.com để được điều phối viên hỗ trợ trực tiếp.",
   },
 ]

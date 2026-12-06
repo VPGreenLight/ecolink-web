@@ -37,7 +37,11 @@ npm run dev
 ```
 
 - `npm` = "trình quản lý phần mềm" đi kèm khi bạn cài Node.js. `run dev` = "chạy chế độ xem thử". Bạn sẽ gõ lệnh này mỗi ngày làm việc, không cần hiểu sâu hơn.
-4. Chờ vài giây. Khi thấy dòng chữ có `http://localhost:5173` → **giữ phím Ctrl và bấm chuột** vào đó (hoặc tự mở trình duyệt và gõ địa chỉ đó).
+4. Chờ vài giây. Khi thấy dòng chữ có `https://localhost:5173` → **giữ phím Ctrl và bấm chuột** vào đó (hoặc tự mở trình duyệt và gõ địa chỉ đó).
+   > ⚠️ **Dev server chạy HTTPS, không phải HTTP.** Lần đầu mở, trình duyệt cảnh báo
+   > chứng chỉ (do CA cục bộ tự sinh trong `.certs/`) — bấm "Advanced → Proceed".
+   > Lý do HTTPS: điện thoại cùng Wi-Fi cần HTTPS mới cho phép Camera/GPS.
+   > Muốn tắt: đặt `VITE_HTTPS=false` trong `.env.local`.
 5. Xong. Cửa sổ Terminal **để nguyên đó suốt buổi** — nó chính là "máy đang chạy app".
 
 > 🔍 **`localhost:5173` nghĩa là gì?** "localhost" = chính chiếc máy tính của bạn (chưa đưa lên mạng); 5173 là số hiệu "cửa" mà app đang mở. Nó giống như phòng số 5173 trong chính nhà bạn.
@@ -48,7 +52,13 @@ Tắt app khi làm xong: bấm chuột vào khung Terminal và nhấn **Ctrl + C
 
 ![Vòng lặp khi sửa file](anh/02-vong-lap-sua.svg)
 
-Khi bạn bấm **Ctrl + S** để lưu file, app trong trình duyệt **tự đổi theo trong khoảng 0,1 giây** — không cần tắt gì, không cần mở lại gì. Cơ chế này tên là "HMR" (tự làm mới khi bạn lưu). Bạn KHÔNG cần biết thêm gì về nó, chỉ cần nhớ: **sửa → Ctrl+S → liếc qua trình duyệt**.
+Khi bạn bấm **Ctrl + S** để lưu file, app trong trình duyệt **tự đổi theo trong khoảng 0,1 giây** — không cần tắt gì, không cần mở lại gì. Cơ chế này tên là "HMR" (tự làm mới khi bạn lưu).
+
+> ⚠️ **Bản này đang TẮT HMR** (`hmr: false, ws: false` trong `vite.config.ts`).
+> Lý do: khi chạy qua Cloudflare Tunnel hoặc mạng chập chờn, WebSocket HMR chớp rớt
+> khiến Vite tự `location.reload()` giữa lúc bạn đang nhập form. Để tránh, HMR bị tắt:
+> **sửa xong phải tự bấm F5 trên trình duyệt**. Muốn bật lại (dev nhanh, không tunnel):
+> đổi `hmr: false` → `hmr: true` và xoá dòng `ws: false`. Script test vẫn chạy bình thường.
 
 ### 0.4 "Undo" của cả dự án: git và điểm lưu
 
@@ -64,14 +74,17 @@ Dự án này có sẵn hệ thống **git** — hãy hình dung nó là *nút U
 
 ### 0.5 Nút "kiểm tra sức khỏe" sau mỗi lần sửa
 
-Trong Terminal, gõ:
+Ba lệnh kiểm tra (chạy cả ba trước khi commit — xem chương `12`). Trong Terminal:
 
 ```
+npm run typecheck
 npm run check
+npm run check:routes
 ```
 
-- `check` = bài kiểm tra tự động **56 phép thử**: nó dựng thử mọi màn hình xem có màn hình nào "vỡ" không.
-- Chạy thêm `npm run check:routes` (38 phép thử) — kiểm tra "bảng địa chỉ" của app (xem §5 mới hiểu địa chỉ là gì).
+- `typecheck` = kiểm tra kiểu TypeScript, bắt lỗi trước khi chạy.
+- `check` = dựng thử **60 màn hình/component** ra HTML, fail nếu trang trắng hoặc mất chữ đặc trưng.
+- `check:routes` = dựng **cây route thật** cho cả 4 vai trò, phát hiện trang bị chặn sai quyền; kèm kiểm tra tham chiếu phiên ổn định.
 - Kết quả mong đợi: chữ xanh / `OK` toàn bộ. Nếu có chữ **đỏ báo lỗi**, gần 100% là do file bạn vừa sửa — hoàn tác file đó theo §0.4 là xong.
 
 ### 0.6 Ba luật vàng khi tự sửa
@@ -92,16 +105,17 @@ App được ghép từ 4 lớp. Điều quan trọng nhất cần khắc cốt:
 
 | Muốn đổi... | Mở file này | Ghi chú |
 |---|---|---|
-| Giá thu mua một loại rác | `src/data/waste.ts` | Tìm theo tên loại, ví dụ `"Bìa carton"` |
+| Giá thu mua một loại rác (mặc định) | `src/data/waste.ts` | Tìm theo tên loại, ví dụ `"Bìa carton"`. **Giá thật do vựa đặt** ở `/recycler/catalog` (backend) — sửa `waste.ts` chỉ đổi giá tham khảo/ước tính |
 | Tên hoặc câu hướng dẫn xử lý loại rác | `src/data/waste.ts` | Cùng chỗ trên |
 | Điểm xếp hạng / điểm tiêu dùng của bạn | `src/data/rewards.ts` | `RANK_POINTS`, `SPEND_POINTS` |
 | Tên quà, giá điểm của quà | `src/data/rewards.ts` | Danh sách `REWARDS` |
-| Tên các mục menu xanh trên đầu trang web | `src/data/nav.ts` | `NAV_LINKS` (máy tính) và `MOBILE_LINKS` (điện thoại) |
+| Tên các mục menu xanh trên đầu trang web | `src/data/nav.ts` | `NAV_LINKS` — dùng chung cho cả Navbar máy tính và MobileNav (không còn `MOBILE_LINKS` riêng) |
 | Các cột chữ ở chân trang (footer) | `src/data/nav.ts` | `FOOTER_COLUMNS` |
 | Menu cột trái của khu người dùng / nội bộ | `src/data/portal.ts` | Một chỗ cho cả 4 vai trò |
-| Số liệu tổng quan (48.210 người dùng…) | `src/data/ops.ts` | Khối `STATS` |
+| Số liệu tổng quan (48.210 người dùng…) | `src/data/ops.ts` | Khối `STATS` — **chỉ là số dự phòng**; khi backend chạy, `/admin` lấy số thật, sửa `ops.ts` không đổi dashboard |
 | Màu xanh thương hiệu, màu chữ, phông chữ | `src/index.css` | Bảng "phân bổ màu" ở đầu file |
-| Mật khẩu dùng để đăng nhập thử | `src/components/AuthForm.tsx` | `DEMO_PASS = "123"` |
+| Tài khoản đăng nhập thử | backend (không còn trong code) | Xem bảng `SEEDED_DEMO_ACCOUNTS` trong `src/lib/authApi.ts` — tài khoản seed sẵn ở backend, mật khẩu do backend quản; **không có `DEMO_PASS` trong code nữa** |
+| Giới hạn upload ảnh, hạn đồng hồ thanh toán | `src/lib/servicePackageApi.ts`, `VietQrCheckoutModal.tsx` | Hằng số trong file tương ứng |
 | Chữ đặc thù chỉ có ở MỘT màn hình | file màn hình đó trong `src/pages/...` | Ví dụ số điện thoại mẫu trong `src/pages/account/Profile.tsx` |
 
 > 🔍 **Vì sao tách "kho dữ liệu" riêng?** Để một loại rác có giá ở đúng một chỗ. Nếu giá "Bìa carton" được chép vào 5 màn hình thì mỗi lần đổi giá phải sửa 5 nơi, quên một nơi là app nói hai kiểu khác nhau. Đây là nguyên tắc "một nguồn sự thật" — và là câu trả lời phỏng vấn rất tốt (xem tài liệu 15).
@@ -163,16 +177,18 @@ export const SPEND_POINTS = 12_400
 ```ts
 export const NAV_LINKS = [
   { to: "/", label: "Tổng quan" },
-  { to: "/scanner", label: "Nhận diện AI" },
-  { to: "/map", label: "Điểm thu gom" },
-  { to: "/partners", label: "Đối tác tái chế" },
+  { to: "/scanner", label: "AI phân loại rác", mobileLabel: "AI phân loại" },
+  { to: "/map", label: "Điểm thu mua" },
   { to: "/rewards", label: "Đổi thưởng" },
   { to: "/blog", label: "Blog" },
 ] as const
 ```
 
-2. Sửa `"Đối tác tái chế"` → `"Nhà máy tái chế"`, Ctrl+S, nhìn thanh menu trên đầu trang chủ.
-3. Thử thu nhỏ cửa sổ trình duyệt xuống cỡ điện thoại (Ctrl+Shift+M trong Chrome) — tên đó **vẫn như cũ**, vì bản điện thoại đọc danh sách khác (`MOBILE_LINKS`, ngay dưới trong cùng file). Sửa cả hai chỗ nếu muốn đồng bộ.
+2. Sửa `"Đổi thưởng"` → `"Điểm thưởng"`, Ctrl+S, nhìn thanh menu trên đầu trang chủ.
+3. Thu nhỏ cửa sổ về cỡ điện thoại (Ctrl+Shift+M trong Chrome) — tên cũng đổi theo,
+   vì **Navbar và MobileNav dùng chung `NAV_LINKS`**. Chữ ngắn trên mobile lấy từ
+   `mobileLabel` (nếu có), nên muốn đổi chữ riêng cho mobile thì sửa `mobileLabel`.
+   `MOBILE_LINKS` đã bị bỏ — đừng tìm file/khai báo đó nữa.
 
 > 🔍 Đây là bài học lớn của dự án: **cùng một thứ có thể đến từ nhiều nguồn khác nhau**. Khi đổi mà "không thấy gì đổi", hãy tự hỏi: màn hình đó đọc từ nguồn nào? Cuối mỗi tài liệu 03b–11b đều chỉ rõ nguồn dữ liệu của từng màn hình.
 
@@ -180,11 +196,20 @@ export const NAV_LINKS = [
 
 1. Mở `src/data/ops.ts`, tìm `export const STATS = {` (~dòng 330).
 2. `users: 48_210` → `users: 60_000`; Ctrl+S; mở `/admin` (đăng nhập vai *Quản trị*, xem §4 để biết tài khoản demo).
+3. ⚠️ **Nếu backend đang chạy, con số trên `/admin` KHÔNG đổi** — dashboard lấy số thật
+   qua `governanceApi`; `ops.ts` chỉ là dự phòng khi backend tắt. Muốn thấy đổi trên
+   dashboard thật, phải sửa dữ liệu trong backend.
 
-### Ví dụ 5 — Đổi mật khẩu đăng nhập thử
+### Ví dụ 5 — Đổi tài khoản đăng nhập thử
 
-1. Mở `src/components/AuthForm.tsx`, tìm `const DEMO_PASS = "123"`.
-2. Đổi thành `"ecolink2026"`. Từ giờ đăng nhập demo phải gõ mật khẩu mới. (Đừng quên, không có "quên mật khẩu" thật đâu!)
+⚠️ **Bản cũ dạy đổi `DEMO_PASS = "123"` trong `AuthForm.tsx` — hằng số đó không còn
+tồn tại** (đăng nhập đã gọi backend thật từ 04/11). Giờ muốn thử các vai trò:
+
+1. Xem `SEEDED_DEMO_ACCOUNTS` trong `src/lib/authApi.ts` — danh sách tài khoản seed
+   sẵn trên backend (admin/staff/recycler/user). Trang `/login` hiện các tài khoản này
+   làm gợi ý.
+2. Mật khẩu do backend/seed quản, **không sửa được từ frontend**. Muốn đổi tài khoản
+   seed thì sửa script seed ở repo backend, rồi chạy lại.
 
 ### Lỗi lặt vặt người mới hay gặp (đọc 1 lần, tiết kiệm 1 giờ)
 
@@ -312,34 +337,39 @@ Trong `src/data/ops.ts` có các danh sách `APPLICATIONS` (hồ sơ đối tác
 
 ![Một màn hình gồm những gì](anh/07-man-hinh-gom-gi.svg)
 
-### Bước 2 — Khai báo địa chỉ trong "bảng địa chỉ" `src/App.tsx`
+### Bước 2 — Khai báo địa chỉ (2 file, không phải 1)
 
-Mở `src/App.tsx`. Ở gần đầu file có cả loạt dòng `import` như:
+⚠️ **Bản cũ nói chỉ sửa `App.tsx` với một dòng `import`.** Từ 08/11 trang nạp theo
+route, nên phải sửa **hai file**: `lazyPages.ts` (đăng ký chunk) + `App.tsx` (khai báo
+route). Bỏ file nào cũng hỏng.
 
-```tsx
-import Guidance from "@/pages/Guidance"
+**2a. `src/lazyPages.ts`** — thêm một dòng vào object `loaders`:
+
+```ts
+const loaders = {
+  // ...
+  MyPage: () => import("@/pages/MyPage"),
+}
 ```
 
-Thêm dòng tương tự cho trang của bạn (đặt cạnh các dòng cùng khu vực):
+Type `PageName` tự sinh từ key của `loaders`, nên dòng này vừa tạo chunk vừa cho
+`App.tsx` biết `MyPage` tồn tại.
+
+**2b. `src/App.tsx`** — hai chỗ:
+
+1. Trong khối `const { ... } = PAGES` ở đầu file, thêm `MyPage` vào danh sách destructure.
+2. Trong nhóm route tương ứng (ví dụ các trang công khai trong `<Route element={<Layout />}>`),
+   thêm một dòng (chú ý: **không** gõ dấu `/` đầu):
 
 ```tsx
-import MyPage from "@/pages/MyPage"
+<Route path="my-page" element={<MyPage />} />
 ```
 
-Rồi tìm khối các trang công khai (bên trong `<Route element={<Layout />}>`, quanh dòng 80–94):
+Ctrl+S → mở `https://localhost:5173/my-page` là trang mới hiện ra.
 
-```tsx
-          <Route path="guidance" element={<Guidance />} />
-          <Route path="waste" element={<Waste />} />
-```
-
-Thêm một dòng cùng dạng (chú ý: **không** gõ dấu `/` đầu):
-
-```tsx
-          <Route path="my-page" element={<MyPage />} />
-```
-
-Ctrl+S → bây giờ mở địa chỉ `localhost:5173/my-page` là trang mới hiện ra.
+> 🔍 Vì sao không viết `import MyPage from "@/pages/MyPage"`? Vì import tĩnh kéo code
+> của trang vào gói tải đầu tiên. `lazyPages.ts` để mỗi trang một gói, chỉ tải khi vào
+> route (xem chương `02` PHẦN 3b).
 
 ### Bước 3 — Thêm "đường vào" trong menu
 
@@ -355,9 +385,11 @@ Còn muốn nằm trên thanh menu xanh công khai thì thêm vào `NAV_LINKS` t
 
 | Hiện tượng | Nguyên nhân |
 |---|---|
-| Mở `/my-page` ra trang 404 | Quên Bước 2, hoặc gõ địa chỉ khác chữ trong `path` |
+| Mở `/my-page` ra trang 404 | Quên Bước 2b (route trong `App.tsx`), hoặc gõ địa chỉ khác chữ trong `path` |
+| Báo lỗi TS "Property 'MyPage' does not exist" ở `App.tsx` | Quên thêm `MyPage` vào khối destructure `PAGES`, hoặc quên dòng trong `lazyPages.ts` |
 | Trang hiện nhưng phải gõ tay địa chỉ mới vào được | Quên Bước 3 |
-| Trắng trang, Terminal đỏ lòm | Sai dấu trong `App.tsx` — hoàn tác ngay file đó |
+| Trắng trang, Terminal đỏ lòm | Sai dấu trong `App.tsx`/`lazyPages.ts` — hoàn tác ngay file đó |
+| `npm run check` báo fail trang mới | Quên thêm case vào `src/check.tsx` (xem chương `12`) |
 | Sửa `App.tsx` xong mọi trang trắng | Chạy `npm run check:routes` để xem nó chỉ đích danh vấn đề |
 
 ---
@@ -370,34 +402,33 @@ Còn muốn nằm trên thanh menu xanh công khai thì thêm vào `NAV_LINKS` t
 
 **Nguyên nhân duy nhất, nói một câu:** app chưa có **backend** (máy chủ + nơi lưu dữ liệu thật). Mọi thứ bạn bấm chỉ nằm trong "trí nhớ tạm" của trình duyệt; bấm F5 là trình duyệt quên sạch, quay về dữ liệu gốc trong file. (Xem hình "backend là gì" — tài liệu 15 có lộ trình học để tự làm phần đó.)
 
-### Bảng 12+ chỗ "bấm mà không có tác dụng thật"
+### Bảng "bấm mà không có tác dụng thật" — ĐÃ LỖI THỜI
 
-| Màn hình | Bạn làm gì | Thực tế xảy ra | Muốn thật thì sửa ở đâu |
-|---|---|---|---|
-| `/admin/fees` (Phí giao dịch) | Đổi phí thành 12%, bấm Lưu | Số trên màn hình đổi, nhưng **mọi phép tính tiền vẫn dùng 8%** | Sửa file `src/data/waste.ts` (mục `FEE_RATE`) |
-| `/admin/categories` (Danh mục rác) | Sửa giá/vùng một loại rác | Chỉ đổi bản nháp trong phiên; F5 là mất; `/waste` không đổi | Sửa file `src/data/waste.ts` |
-| `/admin/policy` (Chính sách phân loại) | Sửa câu luật phân loại, bấm "Lưu" | Báo đã lưu nhưng không ghi được gì lâu dài | Sửa `rule` trong `src/data/waste.ts` |
-| `/admin/gamification` (Cấu hình điểm) | Đổi "điểm mỗi kg", ngưỡng hạng | Không nơi nào đọc các số này | `RANK_POINTS`, `TIERS` trong `src/data/rewards.ts` |
-| `/admin/leaderboard` (Chu kỳ xếp hạng) | Chọn chu kỳ tuần/tháng | Chỉ đổi chữ; danh sách không đổi theo | (Chưa có cơ chế — phải lập trình thêm) |
-| `/admin/blog` (Duyệt bài) | Bấm "Duyệt" một bài | Bài không xuất hiện ở blog công khai `/blog` (blog đọc file khác) | Sửa `src/data/insights.ts`, hoặc phải nối code (xem tài liệu 11b) |
-| `/admin/staff` (Tài khoản Staff) | Tạo nhân viên mới, khoá tài khoản | Chỉ trong phiên; F5 là mất; mã nhân viên tự sinh có lỗi trùng | Cần backend thật mới có ý nghĩa |
-| `/admin/permissions` (Phân quyền) | Đổi quyền các vai trò | Không ai kiểm tra các ô này khi chạy | Cần backend xác thực; hiện quyền do code cố định |
-| `/recycler/requests` | Nhận / từ chối yêu cầu | Trạng thái đổi trong phiên; F5 về như cũ | Cần backend |
-| `/user/handover` | Tạo yêu cầu bàn giao | Nhân viên bên kia không nhận được gì (không ai "bên kia" cả) | Cần backend |
-| `/chat` | Nhắn tin với người mua | Chỉ là hội thoại mô phỏng; F5 mất | Cần backend |
-| `/feedback` | Gửi khiếu nại | Không đến được màn hình khiếu nại của nhân viên | Cần backend |
-| `/reset-password` | Nhập email để nhận mã OTP | Không có email nào được gửi — OTP chỉ là chữ trên màn hình | Cần backend + dịch vụ gửi mail |
-| `/account/password` | Đổi mật khẩu | Báo thành công; đăng nhập lại vẫn dùng `123` (`DEMO_PASS`) | Sửa `DEMO_PASS` trong `AuthForm.tsx` mới thật đổi |
-| `/register` (Đăng ký) | Tạo tài khoản mới | Vào được ngay; nhưng **đăng xuất xong là không đăng nhập lại được** (tài khoản không nằm trong bảng tài khoản demo) | Cần backend |
+> ⚠️ **Toàn bộ bảng cũ ở đây (16 dòng) đã sai.** Bản 10/2026 nói các trang admin /
+> recycler / chat / feedback / password / register chỉ đổi trong phiên và mất khi F5,
+> vì hồi đó không có backend. Từ 04/11 các trang này **gọi API thật** — kiểm bằng
+> `grep "onClick"` sẽ thấy gọi `updateWasteCategory`, `updateAdminServicePackage`,
+> `updateStaffPermissions`, `sendChatMessage`, `submitComplaint`, `changeCurrentUserPassword`…
+> Lưu thật vào backend, không mất khi F5.
 
-> 🔍 **Đây là app demo — hành vi này KHÔNG phải lỗi.** Không có backend thì "bấm thử xem giao diện phản ứng thế nào" là cách trình diễn hợp lý, người thiết kế đã cố ý như vậy. Việc của bạn (và của tài liệu này) là **biết rõ chỗ nào thật, chỗ nào kịch bản** — đó cũng chính là điều nhà tuyển dụng mong ở người biết đọc hệ thống.
+Bảng cũ nói → thực tế hiện tại:
 
-### Nhóm phụ cần biết: "nút chết" và "mã tự sinh có lỗi"
+| Màn hình | Bản cũ nói | Hiện tại |
+| --- | --- | --- |
+| `/admin/fees`, `/admin/gamification`, `/admin/categories`, `/admin/policy` | "chỉ đổi trong phiên, F5 mất" | Gọi API cập nhật, lưu backend thật |
+| `/admin/staff`, `/admin/permissions`, `/admin/leaderboard`, `/admin/blog` | "cần backend mới có ý nghĩa" | Đã có backend; thao tác có hiệu lực |
+| `/recycler/requests`, `/chat`, `/feedback`, `/user/handover` | "cần backend" | Chat SignalR + REST thật (chương `07`) |
+| `/account/password`, `/register`, `/reset-password` | "vẫn dùng `DEMO_PASS=123`" | Đổi mật khẩu/đăng ký thật qua `/api/v1/auth/*` |
 
-Hai nhóm lỗi nhỏ khác đã được ghi nhận sẵn trong tài liệu (không cần bạn đi tìm):
+⚠️ **Cái vẫn có thể "không như ý" khi backend TẮT:** các trang sau đăng nhập có nhánh
+dự phòng (`hasLiveBackendAuth()`), hiện dữ liệu mẫu thay vì lỗi. Sửa `data/*.ts` **chỉ
+đổi nhánh dự phòng đó** — không đổi dữ liệu thật. Đây là điểm dễ nhầm nhất khi tùy biến.
 
-1. **Nút chết (thiếu `onClick`)**: một vài nút cuối luồng bấm không có gì xảy ra — "Đổi ngay" trong `/rewards` (trường hợp hết điểm/hết quà), "Gửi đánh giá" trong `/user/receipt`, 5 nút trong `/map` (chỉ đường, gọi điện…). Nguyên nhân: nút thiếu dòng `onClick={...}` — hình 07 phần ④. Cách sửa nằm ở tài liệu 11b §10.3.
-2. **Mã tự sinh bằng "độ dài danh sách + 1"**: ở hai trang (`EcoFacts` sinh mã `EF-...`, `StaffAccounts` sinh mã `NV-...`), mã mới = số mục hiện có + 1. Xoá 1 mục rồi thêm mục mới là **hai mục trùng mã**. Cách đúng: đếm theo mã lớn nhất đã từng dùng.
+### Chỗ còn dở thật (đã kiểm tra)
+
+- `/user/subscription` trỏ nhầm về `Payout` (chương `07`).
+- `data/ops.ts` còn comment "chưa có backend" — chỉ là chữ lỗi thời, code đúng.
+- Google OAuth: nhánh `mock-<email>` là lối tắt demo, cần tắt khi có `VITE_GOOGLE_CLIENT_ID` thật (chương `03b`).
 
 ---
 
