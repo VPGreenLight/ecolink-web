@@ -139,15 +139,11 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
             <span className="sr-only">Mở menu</span>
           </button>
 
-          {role === "recycler" ? (
-            <Link to="/" aria-label="EcoLink - Trang chủ" className="min-w-0 shrink-0">
-              <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto sm:h-7" />
-            </Link>
-          ) : (
-            <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-4 w-auto shrink-0 sm:h-[18px]" />
-          )}
+          <Link to="/" aria-label="EcoLink - Trang chủ" className="min-w-0 shrink-0">
+            <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-7 w-auto shrink-0 sm:h-8" />
+          </Link>
           {role !== "recycler" && (
-            <span className="shrink-0 rounded-md bg-brand/10 px-2.5 py-1 text-[11px] font-bold tracking-[0.08em] text-brand uppercase sm:text-xs">
+            <span className="shrink-0 rounded-md bg-brand/10 px-2 py-0.5 text-[10px] leading-tight font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]">
               {ROLE_LABEL[role]}
             </span>
           )}
@@ -208,10 +204,10 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
               <img
                 src="/assets/brand/logo1.png"
                 alt="EcoLink"
-                className={role === "recycler" ? "h-6 w-auto" : "h-4 w-auto"}
+                className="h-7 w-auto"
               />
               {role !== "recycler" && (
-                <span className="rounded-md bg-brand/10 px-2.5 py-1 text-[11px] font-bold tracking-[0.08em] text-brand uppercase">
+                <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] leading-tight font-bold tracking-[0.08em] text-brand uppercase">
                   {ROLE_LABEL[role]}
                 </span>
               )}

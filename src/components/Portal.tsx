@@ -92,8 +92,8 @@ export default function Portal({ role }: { role: Role }) {
         >
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-line-soft px-4">
             <div className="flex items-center gap-2">
-              <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto" />
-              <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase">
+              <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-7 w-auto" />
+              <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] leading-tight font-bold tracking-[0.08em] text-brand uppercase">
                 {ROLE_LABEL[role]}
               </span>
             </div>

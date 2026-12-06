@@ -18,6 +18,7 @@ import {
 } from "@/lib/notificationsApi"
 import { useEntitlements } from "@/lib/servicePackageApi"
 import { useHasUnclaimedBlogReward } from "@/lib/blogApi"
+import { fetchUserHandoverRequestsList } from "@/lib/recyclerWorkflowApi"
 import ConfirmLogoutDialog from "@/components/ConfirmLogoutDialog"
 import UserAvatar from "@/components/UserAvatar"
 import { NAV_LINKS } from "@/data/nav"
@@ -109,7 +110,24 @@ function AccountMenu() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [confirmLogout, setConfirmLogout] = useState(false)
+  const [pendingReceiptCount, setPendingReceiptCount] = useState(0)
   const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open || session?.role !== "user" || isSsrSmokeTest() || !hasLiveBackendAuth()) {
+      return
+    }
+    let active = true
+    void fetchUserHandoverRequestsList("AwaitingConfirmation", 1, 20)
+      .then((res) => {
+        if (!active) return
+        setPendingReceiptCount(res.items.length)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [open, session?.role])
 
   useEffect(() => {
     if (!open) return
@@ -188,6 +206,24 @@ function AccountMenu() {
                   {/* Lối vào nhanh theo vai trò */}
                   {session!.role === "user" && (
                     <>
+                      <Link
+                        to="/user/receipt"
+                        onClick={() => setOpen(false)}
+                        className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink"
+                      >
+                        <span className="flex items-center gap-3">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 text-muted">
+                            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                            <path d="m9 12 2 2 4-4" />
+                          </svg>
+                          Xác nhận biên nhận
+                        </span>
+                        {pendingReceiptCount > 0 && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-amber-800">
+                            {pendingReceiptCount}
+                          </span>
+                        )}
+                      </Link>
                       <Link
                         to="/user/transactions"
                         onClick={() => setOpen(false)}

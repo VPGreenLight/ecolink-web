@@ -129,7 +129,7 @@ export default function RecyclerPackages() {
       setPkgErr(
         pkg.ineligibleReason ||
           proEval?.blockingReasons?.[0] ||
-          "Cơ sở thu mua cần hoàn tất xác minh hồ sơ KYB và đạt tối thiểu 50 lượt đánh giá (trung bình >= 4.0 ★) trước khi mua gói Pro.",
+          "Cơ sở thu mua cần hoàn tất xác minh hồ sơ KYB và đạt tối thiểu 50 lượt đánh giá (trung bình >= 4.0 sao) trước khi mua gói Pro.",
       )
       return
     }
@@ -479,12 +479,12 @@ export default function RecyclerPackages() {
                             {!proEval || proEval.totalReviews < minReviews
                               ? `${proEval?.totalReviews ?? 0}/${minReviews} lượt${
                                   proEval && proEval.totalReviews > 0
-                                    ? ` (${proEval.averageRating.toFixed(1)}/5.0 ★)`
+                                    ? ` (${proEval.averageRating.toFixed(1)}/5.0 sao)`
                                     : ""
-                                } · Cần >= ${minReviews} lượt & >= ${minRating.toFixed(1)} ★`
+                                } · Cần >= ${minReviews} lượt & >= ${minRating.toFixed(1)} sao`
                               : proEval.isPositiveFeedbackMet
-                                ? `${proEval.averageRating.toFixed(1)}/5.0 ★ (${proEval.totalReviews} lượt · Đạt chuẩn >= ${minRating.toFixed(1)} ★)`
-                                : `${proEval.averageRating.toFixed(1)}/5.0 ★ (${proEval.totalReviews} lượt · Cần >= ${minRating.toFixed(1)} ★)`}
+                                ? `${proEval.averageRating.toFixed(1)}/5.0 sao (${proEval.totalReviews} lượt · Đạt chuẩn >= ${minRating.toFixed(1)} sao)`
+                                : `${proEval.averageRating.toFixed(1)}/5.0 sao (${proEval.totalReviews} lượt · Cần >= ${minRating.toFixed(1)} sao)`}
                           </span>
                         </li>
                         <li className="flex items-start gap-1.5">

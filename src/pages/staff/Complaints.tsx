@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import PaginationBar, { extractPagedMeta, FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import { PageHead, RequiredMark, Status, Table, TableSkeleton, Td } from "@/components/Portal"
 import SearchFilterBar from "@/components/SearchFilterBar"
+import { StarRatingDisplay } from "@/components/StarRating"
 import { COMPLAINTS, type Complaint } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { ApiError } from "@/lib/api"
@@ -663,9 +664,16 @@ export default function Complaints() {
                   <div key={rv.reviewId} className="card flex flex-col gap-3 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <p className="text-sm font-bold text-ink">
-                          {rv.facilityName} · {"★".repeat(rv.ratingStars)} ({rv.ratingStars}/5)
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink">
+                          <span>{rv.facilityName}</span>
+                          <span className="text-muted">·</span>
+                          <StarRatingDisplay
+                            rating={rv.ratingStars}
+                            size="xs"
+                            showValue
+                            valueText={`(${rv.ratingStars}/5)`}
+                          />
+                        </div>
                         <p className="text-xs text-muted">
                           Tác giả: {rv.reviewerDisplayName} · Số lần báo cáo: {rv.reportCount} · Trạng thái:{" "}
                           <b>{rv.status}</b>

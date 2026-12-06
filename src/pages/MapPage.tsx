@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom"
 import { BadgeCheck, ChevronDown, ChevronLeft, ChevronRight, Clock, List, Map as MapIcon, MapPin, Navigation, Phone, Search, Tag, User, X } from "lucide-react"
 import FacilityPhotoCard, { resolveFacilityPhotoSrc } from "@/components/FacilityPhotoCard"
 import ShinyText from "@/components/ShinyText"
+import { StarRatingBadge, StarRatingDisplay } from "@/components/StarRating"
 import LeafletRecyclerMap, {
   type SearchCoordinateSource,
 } from "@/components/LeafletRecyclerMap"
@@ -917,9 +918,11 @@ export default function MapPage() {
                       <Clock className="size-3.5 text-muted" strokeWidth={1.5} aria-hidden="true" />
                       {activePartner.operatingHours || "08:00 - 18:00"}
                     </span>
-                    <span className="font-semibold tabular-nums text-amber-700">
-                      ★ {(activePartner.averageRating ?? 0).toFixed(1)} ({activePartner.totalReviews ?? 0})
-                    </span>
+                    <StarRatingBadge
+                      rating={activePartner.averageRating ?? 0}
+                      count={activePartner.totalReviews ?? 0}
+                      className="text-amber-700"
+                    />
                     <span className="font-medium tabular-nums text-ink">
                       {formatDistance(activePartner.distanceKm)}
                     </span>
@@ -1297,10 +1300,13 @@ export default function MapPage() {
                                 <OnlineStatusBadge online={isPartnerOnline(p)} />
                               </dd>
                             </div>
-                            <div className="inline-flex items-center gap-1 font-semibold tabular-nums text-amber-700">
+                            <div className="inline-flex items-center gap-1 text-amber-700">
                               <dt className="sr-only">Đánh giá</dt>
                               <dd>
-                                ★ {(p.averageRating ?? 0).toFixed(1)} ({p.totalReviews ?? 0})
+                                <StarRatingBadge
+                                  rating={p.averageRating ?? 0}
+                                  count={p.totalReviews ?? 0}
+                                />
                               </dd>
                             </div>
                             <div className="inline-flex items-center gap-1.5">
@@ -1512,9 +1518,10 @@ export default function MapPage() {
                       <Clock className="size-3.5 text-muted" strokeWidth={1.5} aria-hidden="true" />
                       {activePartner.operatingHours || "08:00 - 18:00"}
                     </span>
-                    <span className="font-semibold tabular-nums text-amber-700">
-                      ★ {(activePartner.averageRating ?? 0).toFixed(1)}
-                    </span>
+                    <StarRatingBadge
+                      rating={activePartner.averageRating ?? 0}
+                      className="text-amber-700"
+                    />
                   </div>
                 </div>
               </div>
@@ -1643,7 +1650,26 @@ function PartnerDetail({
     setReportErr("")
     setReportFlash("")
     try {
-      await reportReview(reviewId, clean)
+      const res = await reportReview(reviewId, clean)
+      setReviewsSummary((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          reviews: {
+            ...prev.reviews,
+            items: prev.reviews.items.map((item) =>
+              item.reviewId === reviewId
+                ? {
+                    ...item,
+                    status: res.data?.status ?? "Reported",
+                    reportCount: res.data?.reportCount ?? item.reportCount + 1,
+                    lastReportReason: clean,
+                  }
+                : item,
+            ),
+          },
+        }
+      })
       setReportFlash("Đã gửi báo cáo vi phạm đánh giá tới nhân viên kiểm duyệt.")
       setReportingReviewId(null)
       setReportReason("")
@@ -1865,10 +1891,13 @@ function PartnerDetail({
           <h3 className="text-sm font-bold tracking-wide text-ink uppercase">
             Đánh giá từ người dân (U-10)
           </h3>
-          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-            ★ {(reviewsSummary?.averageRating ?? partner.averageRating ?? 0).toFixed(2)} (
-            {reviewsSummary?.totalReviews ?? partner.totalReviews ?? 0} lượt)
-          </span>
+          <StarRatingBadge
+            rating={reviewsSummary?.averageRating ?? partner.averageRating ?? 0}
+            count={reviewsSummary?.totalReviews ?? partner.totalReviews ?? 0}
+            countSuffix="lượt"
+            decimals={2}
+            className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs text-amber-800"
+          />
         </div>
 
         {reportFlash && (
@@ -1880,6 +1909,7 @@ function PartnerDetail({
         {reviewsSummary && reviewsSummary.reviews.items.length > 0 ? (
           <CitizenReviewsCarousel
             reviews={reviewsSummary.reviews.items}
+            currentUserId={session?.id}
             reportingReviewId={reportingReviewId}
             reportBusyId={reportBusyId}
             reportReason={reportReason}
@@ -1907,6 +1937,7 @@ function PartnerDetail({
 
 function CitizenReviewsCarousel({
   reviews,
+  currentUserId,
   reportingReviewId,
   reportBusyId,
   reportReason,
@@ -1917,6 +1948,7 @@ function CitizenReviewsCarousel({
   onCancelReport,
 }: {
   reviews: TransactionReviewDto[]
+  currentUserId?: string
   reportingReviewId: string | null
   reportBusyId: string | null
   reportReason: string
@@ -2026,20 +2058,25 @@ function CitizenReviewsCarousel({
             className="flex w-full shrink-0 snap-start flex-col rounded-xl border border-line-soft bg-white p-3 text-sm leading-6 shadow-[0_1px_2px_rgba(15,31,21,0.03)]"
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 font-semibold text-ink">
-                <span className="break-words">{rv.reviewerDisplayName}</span>{" "}
-                <span className="whitespace-nowrap text-amber-700">
-                  {"★".repeat(rv.ratingStars)}
-                </span>
+              <div className="min-w-0 flex flex-wrap items-center gap-2 font-semibold text-ink">
+                <span className="break-words">{rv.reviewerDisplayName}</span>
+                <StarRatingDisplay rating={rv.ratingStars} size="xs" />
+                {rv.status === "Reported" && (
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 border border-amber-200">
+                    Đang chờ kiểm duyệt
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                disabled={reportBusyId === rv.reviewId}
-                onClick={() => onToggleReport(rv.reviewId)}
-                className="inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-muted hover:text-warn hover:underline"
-              >
-                {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
-              </button>
+              {!(currentUserId && rv.reviewerId === currentUserId) && (
+                <button
+                  type="button"
+                  disabled={reportBusyId === rv.reviewId}
+                  onClick={() => onToggleReport(rv.reviewId)}
+                  className="inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-xs font-semibold text-muted hover:text-warn hover:underline"
+                >
+                  {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
+                </button>
+              )}
             </div>
             {rv.comment && (
               <p className={`mt-1 text-body ${reportingReviewId === rv.reviewId ? "" : "line-clamp-3"}`}>
