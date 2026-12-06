@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { FormRequiredLegend, PageHead, RequiredMark, Status } from "@/components/Portal"
+import { StarRatingDisplay, StarRatingInput } from "@/components/StarRating"
 import {
   CATEGORIES,
   DESC_MAX,
@@ -17,6 +18,7 @@ import { isSsrSmokeTest } from "@/lib/hydration"
 import { openAuthPopup } from "@/lib/popupAuth"
 import { fetchHandoverOrdersResult, type SyncedHandoverOrder } from "@/lib/recyclerWorkflowApi"
 import {
+  COMPLAINT_OUTCOME_LABELS,
   createHandoverReview,
   deleteMyReview,
   fetchMyComplaints,
@@ -49,6 +51,12 @@ const COMPLAINT_STATUS_TONE: Record<string, "ok" | "off" | "todo" | "wait"> = {
   Investigating: "wait",
   Resolved: "ok",
   Dismissed: "off",
+}
+
+const REVIEW_STATUS_LABEL: Record<string, string> = {
+  Visible: "Đang hiển thị",
+  Reported: "Đang chờ kiểm duyệt",
+  Hidden: "Đã bị ẩn do vi phạm",
 }
 
 const ACCEPTED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"])
@@ -98,10 +106,18 @@ export default function Feedback() {
   )
 
   useEffect(() => {
-    if (isRecycler && cat !== "complaint") {
-      setCat("complaint")
+    if (isRecycler) {
+      if (cat !== "complaint") setCat("complaint")
+    } else if (initialTabParam === "review") {
+      setCat("review")
     }
-  }, [isRecycler, cat])
+  }, [isRecycler, cat, initialTabParam])
+
+  useEffect(() => {
+    if (!initialOrderParam) return
+    setComplaintOrderId(initialOrderParam)
+    if (isUser) setReviewOrderId(initialOrderParam)
+  }, [initialOrderParam, isUser])
 
   // Dữ liệu thực từ Backend
   const [completedOrders, setCompletedOrders] = useState<SyncedHandoverOrder[]>([])
@@ -149,8 +165,8 @@ export default function Feedback() {
       const roleKey = isRecycler ? "recycler" : "user"
       const [ordersRes, complaintsRes, reviewsRes] = await Promise.all([
         fetchHandoverOrdersResult(roleKey),
-        fetchMyComplaints({ role: "all", pageNumber: 1, pageSize: 20 }),
-        isUser ? fetchMyReviews(1, 20) : Promise.resolve(null),
+        fetchMyComplaints({ role: "all", pageNumber: 1, pageSize: 50 }),
+        isUser ? fetchMyReviews(1, 50) : Promise.resolve(null),
       ])
 
       const completed = ordersRes.orders.filter(
@@ -180,15 +196,28 @@ export default function Feedback() {
     void loadWorkspaceData()
   }, [loadWorkspaceData])
 
+  const photosRef = useRef<PhotoPreview[]>([])
+  photosRef.current = photos
+
   useEffect(() => {
     return () => {
-      for (const p of photos) URL.revokeObjectURL(p.previewUrl)
+      for (const p of photosRef.current) URL.revokeObjectURL(p.previewUrl)
     }
-  }, [photos])
+  }, [])
 
   const activeReviewedOrderIds = useMemo(
     () => new Set(myReviews.filter((r) => r.status !== "Deleted").map((r) => r.requestId)),
     [myReviews],
+  )
+
+  const activeComplaintOrderIds = useMemo(
+    () =>
+      new Set(
+        myComplaints
+          .filter((c) => c.status === "Open" || c.status === "Investigating")
+          .map((c) => c.requestId),
+      ),
+    [myComplaints],
   )
 
   const handlePhotoChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -248,6 +277,10 @@ export default function Feedback() {
     }
     if (!complaintOrderId.trim()) {
       setComplaintErr("Vui lòng chọn đơn bàn giao đã xác nhận hoàn tất biên nhận để khiếu nại.")
+      return
+    }
+    if (activeComplaintOrderIds.has(complaintOrderId)) {
+      setComplaintErr("Đơn bàn giao này hiện đã có một phiếu khiếu nại đang mở hoặc đang xử lý.")
       return
     }
     if (!complaintCategory) {
@@ -455,12 +488,18 @@ export default function Feedback() {
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-muted">
                   Áp dụng hai chiều cho Người dân và Cơ sở thu mua trong vòng 7 ngày sau khi biên
-                  nhận hoàn tất (Completed). Nếu Người dân đang ở bước xác nhận cân đo và phát
-                  hiện sai số, vui lòng dùng nút <b>Sai rồi, tôi muốn khiếu nại</b> ngay tại{" "}
-                  <Link to="/user/receipt" className="font-semibold text-brand-deep underline">
-                    trang Biên nhận
-                  </Link>
-                  .
+                  nhận hoàn tất (Completed).
+                  {!isRecycler && (
+                    <>
+                      {" "}
+                      Nếu Người dân đang ở bước xác nhận cân đo và phát hiện sai số, vui lòng dùng nút{" "}
+                      <b>Sai rồi, tôi muốn khiếu nại</b> ngay tại{" "}
+                      <Link to="/user/receipt" className="font-semibold text-brand-deep underline">
+                        trang Biên nhận
+                      </Link>
+                      .
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -497,11 +536,16 @@ export default function Feedback() {
                           ? "Chưa có đơn bàn giao nào đã xác nhận hoàn tất"
                           : "-- Chọn đơn bàn giao đã hoàn tất --"}
                     </option>
-                    {completedOrders.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.displayCode} · {o.recycler} ({o.date} · {o.slot})
-                      </option>
-                    ))}
+                    {completedOrders.map((o) => {
+                      const hasOpenComplaint = activeComplaintOrderIds.has(o.id)
+                      const counterparty = isRecycler ? o.citizenName || o.address : o.recycler
+                      return (
+                        <option key={o.id} value={o.id}>
+                          {o.displayCode} · {counterparty} ({o.date} · {o.slot})
+                          {hasOpenComplaint ? " — Đang có khiếu nại mở" : ""}
+                        </option>
+                      )
+                    })}
                   </select>
                 </div>
 
@@ -665,37 +709,18 @@ export default function Feedback() {
                 </div>
 
                 <div>
-                  <span className="block text-sm font-semibold text-ink">
+                  <span className="mb-2 block text-sm font-semibold text-ink">
                     Chất lượng thu gom (1–5 sao) <RequiredMark />
                   </span>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {[1, 2, 3, 4, 5].map((star) => {
-                      const selected = reviewStars >= star
-                      return (
-                        <button
-                          key={star}
-                          type="button"
-                          aria-pressed={reviewStars === star}
-                          onClick={() => {
-                            setReviewStars(star)
-                            setReviewErr("")
-                          }}
-                          className={`min-h-11 rounded-xl border px-3.5 py-2 text-sm font-bold transition-colors ${
-                            selected
-                              ? "border-amber-400 bg-amber-50 text-amber-800"
-                              : "border-line bg-surface-2 text-muted hover:bg-surface"
-                          }`}
-                        >
-                          {star} ★
-                        </button>
-                      )
-                    })}
-                    {reviewStars > 0 && (
-                      <span className="ml-1 text-sm font-semibold text-ink">
-                        Đang chọn {reviewStars}/5 sao
-                      </span>
-                    )}
-                  </div>
+                  <StarRatingInput
+                    value={reviewStars}
+                    onChange={(n) => {
+                      setReviewStars(n)
+                      setReviewErr("")
+                    }}
+                    disabled={reviewSubmitting}
+                    ariaLabel="Chất lượng thu gom"
+                  />
                 </div>
 
                 <div>
@@ -780,25 +805,44 @@ export default function Feedback() {
                           {rev.requestCode && (
                             <span className="font-mono text-xs text-muted">{rev.requestCode}</span>
                           )}
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                            {rev.ratingStars} ★
+                          <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5">
+                            <StarRatingDisplay
+                              rating={rev.ratingStars}
+                              size="xs"
+                              showValue
+                              valueText={`${rev.ratingStars}/5`}
+                            />
+                          </span>
+                          <span className="rounded-full border border-line bg-white px-2 py-0.5 text-[11px] font-medium text-muted">
+                            {REVIEW_STATUS_LABEL[rev.status] ?? rev.status}
                           </span>
                         </div>
                         {rev.comment && (
                           <p className="mt-1.5 text-sm leading-6 text-body">{rev.comment}</p>
                         )}
+                        {rev.status === "Hidden" && rev.moderationReason && (
+                          <p className="mt-1.5 rounded-lg bg-warn/10 px-3 py-1.5 text-xs font-medium text-warn">
+                            Lý do ẩn: {rev.moderationReason}
+                          </p>
+                        )}
                         <p className="mt-1 text-xs text-muted">
                           Gửi lúc {formatViDateTime(rev.createdAt)}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={deletingReviewId === rev.reviewId}
-                        onClick={() => void handleDeleteReview(rev.reviewId)}
-                        className="btn-ghost min-h-11 shrink-0 px-4 text-sm font-semibold text-warn hover:bg-warn/10"
-                      >
-                        {deletingReviewId === rev.reviewId ? "Đang xóa..." : "Xóa đánh giá"}
-                      </button>
+                      {rev.status !== "Hidden" ? (
+                        <button
+                          type="button"
+                          disabled={deletingReviewId === rev.reviewId}
+                          onClick={() => void handleDeleteReview(rev.reviewId)}
+                          className="btn-ghost min-h-11 shrink-0 px-4 text-sm font-semibold text-warn hover:bg-warn/10"
+                        >
+                          {deletingReviewId === rev.reviewId ? "Đang xóa..." : "Xóa đánh giá"}
+                        </button>
+                      ) : (
+                        <span className="shrink-0 text-xs text-muted">
+                          Đã khóa tự xóa
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -841,10 +885,53 @@ export default function Feedback() {
                         <b className="text-ink">{c.respondentName}</b>
                       </p>
                       <p className="text-sm leading-6 text-body">{c.description}</p>
-                      {c.resolutionNote && (
-                        <p className="rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs text-ink">
-                          <b>Kết luận Trọng tài:</b> {c.resolutionNote}
-                        </p>
+                      {c.evidencePhotoUrls && c.evidencePhotoUrls.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {c.evidencePhotoUrls.map((url, idx) => (
+                            <a
+                              key={`${c.complaintId}-ev-${idx}`}
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block size-14 overflow-hidden rounded-lg border border-line bg-white"
+                              title={`Xem ảnh minh chứng #${idx + 1}`}
+                            >
+                              <img
+                                src={url}
+                                alt={`Bằng chứng #${idx + 1}`}
+                                className="size-full object-cover"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {(c.resolutionOutcome || c.resolutionNote || c.pointsRevoked || c.warningLogged) && (
+                        <div className="rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs text-ink space-y-1">
+                          {c.resolutionOutcome && (
+                            <p className="font-semibold text-brand-deep">
+                              Phán quyết: {COMPLAINT_OUTCOME_LABELS[c.resolutionOutcome] ?? c.resolutionOutcome}
+                            </p>
+                          )}
+                          {c.resolutionNote && (
+                            <p>
+                              <b>Kết luận Trọng tài:</b> {c.resolutionNote}
+                            </p>
+                          )}
+                          {(c.pointsRevoked || c.warningLogged) && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {c.pointsRevoked && (
+                                <span className="rounded bg-warn/15 px-2 py-0.5 text-[11px] font-semibold text-warn">
+                                  Đã thu hồi Điểm Xanh giao dịch
+                                </span>
+                              )}
+                              {c.warningLogged && (
+                                <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                  Đã ghi nhận cảnh cáo
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       )}
                       <p className="text-xs text-muted">
                         Tạo lúc {formatViDateTime(c.createdAt)}

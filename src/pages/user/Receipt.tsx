@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
+import { X } from "lucide-react"
 import { FormRequiredLegend, PageHead, RequiredMark, Status, Table, TableSkeleton, Td } from "@/components/Portal"
+import { StarRatingBadge, StarRatingDisplay, StarRatingInput } from "@/components/StarRating"
 import { INCOMING, STATUS_LABEL, TONE, calc, type Handover } from "@/data/handover"
 import { VND, WASTES } from "@/data/waste"
 import { ApiError } from "@/lib/api"
@@ -24,6 +26,13 @@ import {
   type TransactionReviewDto,
 } from "@/lib/reviewComplaintApi"
 import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
+
+const REVIEW_STATUS_LABEL: Record<string, string> = {
+  Visible: "Đang hiển thị",
+  Reported: "Đang chờ kiểm duyệt",
+  Hidden: "Đã bị ẩn do vi phạm",
+  Deleted: "Đã xóa",
+}
 
 const priceOf = (id: string) => WASTES.find((w) => w.id === id)?.price ?? 0
 const nameOf = (id: string) => WASTES.find((w) => w.id === id)?.name ?? id
@@ -92,10 +101,20 @@ export default function Receipt() {
   const [disputeReason, setDisputeReason] = useState("")
   const [disputeFiles, setDisputeFiles] = useState<File[]>([])
   const [receiptInfo, setReceiptInfo] = useState<ReceiptDto | null>(null)
+  const [showConfirmModal, setShowConfirmModal] = useState(false)
   const [flashMessage, setFlashMessage] = useState<string | null>(null)
   const [confirmErr, setConfirmErr] = useState("")
   const [disputeErr, setDisputeErr] = useState("")
   const [reviewErr, setReviewErr] = useState("")
+
+  useEffect(() => {
+    if (!showConfirmModal) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !processing) setShowConfirmModal(false)
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [showConfirmModal, processing])
 
   useEffect(() => {
     let active = true
@@ -104,6 +123,13 @@ export default function Receipt() {
       setConfirmed(false)
       setDisputed(false)
       setReceiptInfo(null)
+      setSubmittedReview(null)
+      setStars(0)
+      setNote("")
+      setShowDisputeForm(false)
+      setDisputeReason("")
+      setDisputeFiles([])
+      setShowConfirmModal(false)
       setFlashMessage(null)
       setConfirmErr("")
       setDisputeErr("")
@@ -169,11 +195,13 @@ export default function Receipt() {
 
         const targetId = found?.id || orderId || sortedCandidates[0]?.id
 
-        if (getAccessToken() && targetId) {
+        if ((hasLiveBackendAuth() || Boolean(getAccessToken())) && targetId) {
           try {
             const myRevs = await fetchMyReviews(1, 50)
             if (active && myRevs.success) {
-              const matched = myRevs.data.items.find((rv) => rv.requestId === targetId)
+              const matched = myRevs.data.items.find(
+                (rv) => rv.requestId === targetId && rv.status !== "Deleted",
+              )
               if (matched) setSubmittedReview(matched)
               else setSubmittedReview(null)
             }
@@ -293,8 +321,14 @@ export default function Receipt() {
     : calc({ ...baseHandover, actual }, (id) => priceOf(id))
   const differs = actual.some((a, i) => a.kg !== (a.estimatedKg ?? baseHandover.lines[i]?.kg))
 
-  const confirm = async (e: React.FormEvent) => {
+  const openConfirmModal = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!h || processing || confirmed || disputed) return
+    setConfirmErr("")
+    setShowConfirmModal(true)
+  }
+
+  const executeConfirmReceipt = async () => {
     if (!h || processing) return
     setConfirmErr("")
     setFlashMessage(null)
@@ -305,6 +339,7 @@ export default function Receipt() {
         setReceiptInfo(res.receipt)
       }
       setConfirmed(true)
+      setShowConfirmModal(false)
       setH((prev) => (prev ? { ...prev, status: "done" } : prev))
       setFlashMessage(
         res.syncedWithBackend
@@ -383,8 +418,13 @@ export default function Receipt() {
         }
       }
       const res = await disputeHandoverReceipt(h.id, clean, uploadedUrls)
+      if (res.receipt) {
+        setReceiptInfo(res.receipt)
+      }
       setDisputed(true)
       setShowDisputeForm(false)
+      setDisputeReason("")
+      setDisputeFiles([])
       setFlashMessage(
         res.syncedWithBackend
           ? "Khiếu nại biên nhận và bằng chứng ảnh đã được chuyển tới hàng đợi trọng tài Staff."
@@ -533,14 +573,19 @@ export default function Receipt() {
           </p>
           <p className="max-w-[52ch] text-sm leading-6 text-muted">
             Khi cơ sở thu gom đến cân thực tế và phát hành biên nhận, bạn có thể bấm vào nút
-            &quot;Xác nhận biên nhận&quot; từ trang Yêu cầu thu gom hoặc khung Chat.
+            &quot;Xác nhận biên nhận&quot; từ mục Xác nhận biên nhận trong menu tài khoản, trang Lịch sử biên nhận hoặc khung Chat.
           </p>
-          <Link to="/chat?newHandover=1" className="btn-primary min-h-11 px-5 text-sm font-semibold">
-            Đặt lịch bàn giao trong Chat
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link to="/chat?newHandover=1" className="btn-primary min-h-11 px-5 text-sm font-semibold">
+              Đặt lịch bàn giao trong Chat
+            </Link>
+            <Link to="/user/transactions" className="btn-outline min-h-11 px-5 text-sm font-semibold">
+              Xem Lịch sử biên nhận
+            </Link>
+          </div>
         </div>
       ) : (
-      <form noValidate onSubmit={confirm} className="card flex flex-col gap-5 p-5 md:p-6">
+      <form noValidate onSubmit={openConfirmModal} className="card flex flex-col gap-5 p-5 md:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-line-soft pb-4">
           <div>
             <p className="font-bold text-ink">{h.recycler}</p>
@@ -553,7 +598,11 @@ export default function Receipt() {
               </p>
             )}
           </div>
-          <Status tone={TONE[h.status]}>{STATUS_LABEL[h.status]}</Status>
+          {disputed || receiptInfo?.requestStatus === "Disputed" ? (
+            <Status tone="wait">Đang khiếu nại</Status>
+          ) : (
+            <Status tone={TONE[h.status]}>{STATUS_LABEL[h.status]}</Status>
+          )}
         </div>
 
         <Table head={["Loại rác", "Bạn bỏ ra", "Người thu gom cân", "Thành tiền"]}>
@@ -747,20 +796,33 @@ export default function Receipt() {
           {submittedReview ? (
             <div className="rounded-xl border border-brand/25 bg-surface-2 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-base font-bold text-brand-deep">
-                  {"★".repeat(submittedReview.ratingStars)}
-                  {"☆".repeat(Math.max(0, 5 - submittedReview.ratingStars))} ({submittedReview.ratingStars}/5 sao)
-                </span>
+                <StarRatingDisplay
+                  rating={submittedReview.ratingStars}
+                  size="md"
+                  showValue
+                  valueText={`${submittedReview.ratingStars}/5 sao`}
+                />
                 <span className="chip bg-white text-xs text-muted">
-                  Trạng thái: {submittedReview.status}
+                  Trạng thái: {REVIEW_STATUS_LABEL[submittedReview.status] ?? submittedReview.status}
                 </span>
               </div>
               {submittedReview.comment && (
                 <p className="mt-2 text-sm leading-6 text-body">{submittedReview.comment}</p>
               )}
+              {submittedReview.status === "Hidden" && submittedReview.moderationReason && (
+                <p className="mt-2 rounded-lg bg-warn/10 px-3 py-2 text-xs font-medium text-warn">
+                  Lý do ẩn đánh giá: {submittedReview.moderationReason}
+                </p>
+              )}
               {typeof submittedReview.updatedRecyclerAverageRating === "number" && (
-                <p className="mt-2 text-sm text-muted">
-                  Điểm uy tín mới của cơ sở: {submittedReview.updatedRecyclerAverageRating.toFixed(2)}★ ({submittedReview.updatedRecyclerTotalReviews ?? 1} đánh giá)
+                <p className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-muted">
+                  <span>Điểm uy tín mới của cơ sở:</span>
+                  <StarRatingBadge
+                    rating={submittedReview.updatedRecyclerAverageRating}
+                    decimals={2}
+                    className="text-amber-700"
+                  />
+                  <span>({submittedReview.updatedRecyclerTotalReviews ?? 1} đánh giá)</span>
                 </p>
               )}
               {reviewErr && (
@@ -772,49 +834,38 @@ export default function Receipt() {
                 </p>
               )}
               <div className="mt-3">
-                <button
-                  type="button"
-                  disabled={reviewBusy}
-                  onClick={() => void handleDeleteReview()}
-                  className="btn-ghost min-h-11 px-4 text-sm text-warn"
-                >
-                  {reviewBusy ? "Đang xóa..." : "Xóa đánh giá này (để gửi đánh giá mới)"}
-                </button>
+                {submittedReview.status === "Hidden" ? (
+                  <p className="text-xs leading-5 text-muted">
+                    Đánh giá đã bị quản trị viên ẩn do vi phạm tiêu chuẩn cộng đồng nên không thể tự xóa để đăng lại (BR-RVW-03).
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={reviewBusy}
+                    onClick={() => void handleDeleteReview()}
+                    className="btn-ghost min-h-11 px-4 text-sm text-warn"
+                  >
+                    {reviewBusy ? "Đang xóa..." : "Xóa đánh giá này (để gửi đánh giá mới)"}
+                  </button>
+                )}
               </div>
             </div>
           ) : (
             <form noValidate onSubmit={(e) => void handleSubmitReview(e)} className="flex flex-col gap-4">
               <div>
-                <p className="mb-1.5 text-sm font-semibold text-ink">
+                <p className="mb-2 text-sm font-semibold text-ink">
                   Chọn mức độ hài lòng (1 – 5 sao)
                   <RequiredMark />
                 </p>
-                <div
-                  role="radiogroup"
-                  aria-label="Chấm điểm"
-                  className="flex items-center gap-1.5"
-                >
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    role="radio"
-                    aria-checked={stars === n}
-                    aria-label={`${n} sao`}
-                    onClick={() => {
-                      setStars(n)
-                      setReviewErr("")
-                    }}
-                    className={`grid size-11 place-items-center rounded-lg border text-lg transition-colors ${
-                      n <= stars
-                        ? "border-brand bg-brand/12 text-brand"
-                        : "border-line bg-surface text-muted hover:bg-surface-2"
-                    }`}
-                  >
-                    ★
-                  </button>
-                ))}
-              </div>
+                <StarRatingInput
+                  value={stars}
+                  onChange={(n) => {
+                    setStars(n)
+                    setReviewErr("")
+                  }}
+                  disabled={reviewBusy}
+                  ariaLabel="Chấm điểm cơ sở thu mua"
+                />
               </div>
 
               <div>
@@ -861,7 +912,190 @@ export default function Receipt() {
               </div>
             </form>
           )}
+          <div className="border-t border-line-soft pt-3">
+            <Link
+              to={`/feedback?orderId=${encodeURIComponent(h.id)}`}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-warn hover:underline"
+            >
+              Phát sinh sự cố sau bàn giao? Gửi khiếu nại giao dịch (trong 7 ngày) →
+            </Link>
+          </div>
         </section>
+      )}
+
+      {showConfirmModal && h && !confirmed && !disputed && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-receipt-modal-title"
+          onClick={() => {
+            if (!processing) setShowConfirmModal(false)
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-line/80 bg-surface-2/95 p-1.5 shadow-2xl"
+          >
+            <div className="flex flex-col gap-4 rounded-2xl border border-line-soft bg-white p-5 md:p-6">
+              <div className="flex items-start justify-between gap-3 border-b border-line-soft pb-3.5">
+                <div className="min-w-0">
+                  <p className="eyebrow">XEM LẠI BIÊN NHẬN</p>
+                  <h2 id="confirm-receipt-modal-title" className="mt-1 text-lg font-bold text-ink">
+                    Xem lại &amp; Xác nhận biên nhận
+                  </h2>
+                  <p className="mt-1 text-sm text-muted">
+                    {h.displayCode || h.id}
+                    {receiptInfo?.receiptCode ? ` · Biên nhận #${receiptInfo.receiptCode}` : ""} ·{" "}
+                    <b className="text-ink">{h.recycler}</b>
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {h.date} · {h.slot} · {h.address}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => setShowConfirmModal(false)}
+                  aria-label="Đóng hộp thoại xác nhận biên nhận"
+                  className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-muted transition-colors hover:bg-surface-3 hover:text-ink"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {(receiptInfo?.hasDeviationWarning || differs) && (
+                <div className="rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-ink">
+                  <p className="font-semibold text-warn">Lưu ý chênh lệch khối lượng</p>
+                  <p className="mt-0.5 text-body">
+                    {receiptInfo?.deviationMessage ||
+                      "Khối lượng cơ sở cân thực tế có chênh lệch so với ước tính ban đầu. Vui lòng kiểm tra kỹ bảng đối chiếu bên dưới trước khi bấm đồng ý."}
+                  </p>
+                </div>
+              )}
+
+              <div className="overflow-x-auto rounded-xl border border-line">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-line-soft bg-surface-2 text-xs font-semibold text-muted uppercase">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Loại rác</th>
+                      <th className="px-3.5 py-2.5 text-right">Ước tính</th>
+                      <th className="px-3.5 py-2.5 text-right">Thực cân</th>
+                      <th className="px-3.5 py-2.5 text-right">Đơn giá</th>
+                      <th className="px-3.5 py-2.5 text-right">Thành tiền</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-soft">
+                    {actual.map((a, i) => {
+                      const unitPrice = rowPriceOf(a, i)
+                      return (
+                        <tr key={`modal-${a.wasteId}-${i}`}>
+                          <td className="px-3.5 py-2.5 font-semibold text-ink">
+                            {a.wasteName || nameOf(a.wasteId)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums text-muted">
+                            {a.estimatedKg ?? h.lines[i]?.kg ?? 0} kg
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums font-semibold text-ink">
+                            {a.kg.toLocaleString("vi-VN")} kg
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums text-body">
+                            {VND(unitPrice)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums font-semibold text-ink">
+                            {VND(a.kg * unitPrice)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                  <tfoot className="border-t border-line bg-surface-2/70">
+                    <tr>
+                      <td className="px-3.5 py-3 font-bold text-ink">Tổng cộng</td>
+                      <td className="px-3.5 py-3 text-right tabular-nums text-muted">
+                        {actual.reduce((s, a, i) => s + (a.estimatedKg ?? h.lines[i]?.kg ?? 0), 0)} kg
+                      </td>
+                      <td className="px-3.5 py-3 text-right tabular-nums font-bold text-ink">
+                        {actual.reduce((s, a) => s + a.kg, 0).toLocaleString("vi-VN")} kg
+                      </td>
+                      <td className="px-3.5 py-3" />
+                      <td className="px-3.5 py-3 text-right tabular-nums font-bold text-brand">
+                        {VND(money.gross)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {typeof receiptInfo?.points === "number" && receiptInfo.points > 0 && (
+                <div className="flex items-center justify-between rounded-xl border border-brand/25 bg-mint/15 px-4 py-2.5 text-sm">
+                  <span className="font-medium text-ink">Điểm Xanh dự kiến được cộng</span>
+                  <span className="font-bold tabular-nums text-brand-deep">
+                    +{receiptInfo.points.toLocaleString("vi-VN")} điểm
+                  </span>
+                </div>
+              )}
+
+              {receiptInfo?.scaleProofPhotoUrls && receiptInfo.scaleProofPhotoUrls.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-semibold tracking-wide text-muted uppercase">
+                    Ảnh bằng chứng cân ({receiptInfo.scaleProofPhotoUrls.length} ảnh — bấm để phóng to)
+                  </span>
+                  <div className="flex flex-wrap gap-2.5">
+                    {receiptInfo.scaleProofPhotoUrls.map((url, idx) => (
+                      <a
+                        key={`modal-proof-${url}-${idx}`}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block size-16 overflow-hidden rounded-lg border border-line bg-surface-2 transition-opacity hover:opacity-85"
+                        title={`Xem ảnh bằng chứng cân #${idx + 1}`}
+                      >
+                        <img
+                          src={url}
+                          alt={`Bằng chứng cân #${idx + 1}`}
+                          className="size-full object-cover"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="rounded-xl border border-line bg-surface-2/80 px-4 py-3 text-xs leading-5 text-body">
+                Sau khi bấm <strong className="text-ink">Đồng ý &amp; Xác nhận biên nhận</strong>, biên nhận sẽ được khóa vĩnh viễn, đơn chuyển sang trạng thái hoàn tất và Điểm Xanh sẽ được cộng vào tài khoản. Nếu số cân chưa đúng, hãy đóng popup và chọn <em>Sai rồi, tôi muốn khiếu nại</em>.
+              </p>
+
+              {confirmErr && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm leading-6 font-medium text-warn"
+                >
+                  {confirmErr}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line-soft pt-3.5">
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => setShowConfirmModal(false)}
+                  className="btn-ghost min-h-11 px-4 text-sm font-semibold"
+                >
+                  Quay lại kiểm tra
+                </button>
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => void executeConfirmReceipt()}
+                  className="btn-primary min-h-11 px-5 text-sm font-semibold"
+                >
+                  {processing ? "Đang xác nhận..." : "Đồng ý & Xác nhận biên nhận"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

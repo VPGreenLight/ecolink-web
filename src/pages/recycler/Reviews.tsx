@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { Star } from "lucide-react"
 import { PageHead } from "@/components/Portal"
+import { StarRatingDisplay } from "@/components/StarRating"
+import { ApiError } from "@/lib/api"
 import { initApiState, isSsrSmokeTest } from "@/lib/hydration"
 import { fetchRecyclerStatus } from "@/lib/recyclerWorkflowApi"
 import {
   fetchRecyclerReviews,
+  reportReview,
   type RecyclerReviewsSummaryDto,
 } from "@/lib/reviewComplaintApi"
 import { hasLiveBackendAuth } from "@/lib/session"
@@ -86,6 +89,66 @@ export default function RecyclerReviews() {
   const [reviewStarFilter, setReviewStarFilter] = useState<number>(0)
   const [reviewPage, setReviewPage] = useState<number>(1)
   const [reviewsErr, setReviewsErr] = useState("")
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null)
+  const [reportReason, setReportReason] = useState("")
+  const [reportErr, setReportErr] = useState("")
+  const [reportFlash, setReportFlash] = useState("")
+  const [reportBusyId, setReportBusyId] = useState<string | null>(null)
+
+  const handleToggleReport = (reviewId: string) => {
+    setReportingReviewId((prev) => (prev === reviewId ? null : reviewId))
+    setReportReason("")
+    setReportErr("")
+    setReportFlash("")
+  }
+
+  const handleSubmitReport = async (e: FormEvent, reviewId: string) => {
+    e.preventDefault()
+    if (reportBusyId) return
+    const clean = reportReason.trim()
+    if (clean.length < 5) {
+      setReportErr("Lý do báo cáo đánh giá vi phạm cần tối thiểu 5 ký tự.")
+      return
+    }
+    if (clean.length > 500) {
+      setReportErr("Lý do báo cáo đánh giá không được vượt quá 500 ký tự.")
+      return
+    }
+    setReportBusyId(reviewId)
+    setReportErr("")
+    setReportFlash("")
+    try {
+      const res = await reportReview(reviewId, clean)
+      setReviewsSummary((prev) => {
+        if (!prev) return prev
+        return {
+          ...prev,
+          reviews: {
+            ...prev.reviews,
+            items: prev.reviews.items.map((item) =>
+              item.reviewId === reviewId
+                ? {
+                    ...item,
+                    status: res.data?.status ?? "Reported",
+                    reportCount: res.data?.reportCount ?? item.reportCount + 1,
+                    lastReportReason: clean,
+                  }
+                : item,
+            ),
+          },
+        }
+      })
+      setReportingReviewId(null)
+      setReportReason("")
+      setReportFlash("Đã gửi báo cáo đánh giá vi phạm tới bộ phận kiểm duyệt Staff.")
+    } catch (err) {
+      setReportErr(
+        err instanceof ApiError ? err.message : "Không thể gửi báo cáo vi phạm đánh giá này.",
+      )
+    } finally {
+      setReportBusyId(null)
+    }
+  }
 
   useEffect(() => {
     if (isSsrSmokeTest()) return
@@ -151,11 +214,11 @@ export default function RecyclerReviews() {
       <PageHead
         eyebrow="VẬN HÀNH"
         title="Đánh giá từ người dùng"
-        body="Phản hồi thực tế từ khách hàng sau mỗi đơn bàn giao và tiến độ đạt chuẩn Tích xanh Pro (≥ 50 lượt & ≥ 4.0★)."
+        body="Phản hồi thực tế từ khách hàng sau mỗi đơn bàn giao và tiến độ đạt chuẩn Tích xanh Pro (≥ 50 lượt & ≥ 4.0 sao)."
         action={
           reviewsSummary ? (
             <div className="inline-flex shrink-0 items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-sm">
-              <Star className="size-4 fill-amber-400 text-amber-500" />
+              <Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />
               <b className="tabular-nums text-ink">{reviewsSummary.averageRating.toFixed(1)}</b>
               <span className="text-muted">({reviewsSummary.totalReviews} lượt đánh giá)</span>
             </div>
@@ -169,6 +232,15 @@ export default function RecyclerReviews() {
           className="rounded-xl border border-warn/35 bg-warn/10 px-4 py-2.5 text-sm font-semibold text-warn"
         >
           {reviewsErr}
+        </p>
+      )}
+
+      {reportFlash && (
+        <p
+          role="status"
+          className="rounded-xl border border-brand/30 bg-brand/10 px-4 py-2.5 text-sm font-semibold text-brand-deep"
+        >
+          {reportFlash}
         </p>
       )}
 
@@ -197,8 +269,9 @@ export default function RecyclerReviews() {
                 <div>
                   <div className="flex items-center justify-between text-xs font-semibold text-ink">
                     <span>Điểm hài lòng trung bình</span>
-                    <span className="tabular-nums">
-                      {reviewsSummary.averageRating.toFixed(1)} / 5.0 ★
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <span>{reviewsSummary.averageRating.toFixed(1)} / 5.0</span>
+                      <Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />
                     </span>
                   </div>
                   <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3">
@@ -212,7 +285,7 @@ export default function RecyclerReviews() {
                 </div>
               </div>
               <p className="text-xs leading-5 text-muted">
-                Cơ sở cần duy trì tối thiểu 50 đánh giá và điểm trung bình từ 4.0★ trở lên để đủ điều kiện đăng ký gói Pro.
+                Cơ sở cần duy trì tối thiểu 50 đánh giá và điểm trung bình từ 4.0 sao trở lên để đủ điều kiện đăng ký gói Pro.
               </p>
             </section>
           </div>
@@ -223,12 +296,12 @@ export default function RecyclerReviews() {
                 <h2 className="text-base font-bold text-ink">Danh sách đánh giá</h2>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
-                    { stars: 0, label: "Tất cả" },
-                    { stars: 5, label: `5 ★ (${reviewsSummary.starDistribution.fiveStars})` },
-                    { stars: 4, label: `4 ★ (${reviewsSummary.starDistribution.fourStars})` },
-                    { stars: 3, label: `3 ★ (${reviewsSummary.starDistribution.threeStars})` },
-                    { stars: 2, label: `2 ★ (${reviewsSummary.starDistribution.twoStars})` },
-                    { stars: 1, label: `1 ★ (${reviewsSummary.starDistribution.oneStar})` },
+                    { stars: 0, count: reviewsSummary.totalReviews },
+                    { stars: 5, count: reviewsSummary.starDistribution.fiveStars },
+                    { stars: 4, count: reviewsSummary.starDistribution.fourStars },
+                    { stars: 3, count: reviewsSummary.starDistribution.threeStars },
+                    { stars: 2, count: reviewsSummary.starDistribution.twoStars },
+                    { stars: 1, count: reviewsSummary.starDistribution.oneStar },
                   ].map((opt) => (
                     <button
                       key={opt.stars}
@@ -237,13 +310,24 @@ export default function RecyclerReviews() {
                         setReviewStarFilter(opt.stars)
                         setReviewPage(1)
                       }}
-                      className={`min-h-8 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
                         reviewStarFilter === opt.stars
                           ? "border-brand bg-brand/12 text-brand-deep"
                           : "border-line bg-surface-2 text-muted hover:border-sage-line hover:text-ink"
                       }`}
                     >
-                      {opt.label}
+                      {opt.stars === 0 ? (
+                        <span>Tất cả</span>
+                      ) : (
+                        <>
+                          <span>{opt.stars}</span>
+                          <Star
+                            aria-hidden="true"
+                            className="size-3 fill-amber-400 text-amber-500"
+                          />
+                          <span>({opt.count})</span>
+                        </>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -279,7 +363,7 @@ export default function RecyclerReviews() {
                       {displayedReviews.map((rv) => (
                         <li key={rv.reviewId} className="flex flex-col gap-1.5 py-3.5 text-sm leading-6">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
                               <span className="truncate font-semibold text-ink">
                                 {rv.reviewerDisplayName}
                               </span>
@@ -288,29 +372,74 @@ export default function RecyclerReviews() {
                                   {rv.requestCode}
                                 </span>
                               )}
+                              {rv.status === "Reported" && (
+                                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                  Đã báo cáo · Chờ kiểm duyệt
+                                </span>
+                              )}
                             </div>
-                            <span className="text-xs tabular-nums text-muted">
-                              {new Date(rv.createdAt).toLocaleDateString("vi-VN")}
-                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="text-xs tabular-nums text-muted">
+                                {new Date(rv.createdAt).toLocaleDateString("vi-VN")}
+                              </span>
+                              {liveAuth && UUID_REGEX.test(recyclerId) && (
+                                <button
+                                  type="button"
+                                  disabled={reportBusyId === rv.reviewId}
+                                  onClick={() => handleToggleReport(rv.reviewId)}
+                                  className="text-xs font-semibold text-muted hover:text-warn hover:underline"
+                                >
+                                  {reportingReviewId === rv.reviewId ? "Đóng" : "Báo cáo vi phạm"}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div
-                            className="flex items-center gap-0.5"
-                            aria-label={`${rv.ratingStars} trên 5 sao`}
-                          >
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <Star
-                                key={n}
-                                className={`size-3.5 ${
-                                  n <= rv.ratingStars
-                                    ? "fill-amber-400 text-amber-500"
-                                    : "text-line"
-                                }`}
-                              />
-                            ))}
-                          </div>
+                          <StarRatingDisplay rating={rv.ratingStars} size="sm" />
                           <p className="text-sm leading-6 text-body">
                             {rv.comment || "Người dùng không để lại nhận xét thêm."}
                           </p>
+                          {reportingReviewId === rv.reviewId && (
+                            <form
+                              noValidate
+                              onSubmit={(e) => void handleSubmitReport(e, rv.reviewId)}
+                              className="mt-1.5 flex flex-col gap-2 rounded-xl border border-warn/30 bg-surface-2 p-3"
+                            >
+                              <textarea
+                                rows={2}
+                                value={reportReason}
+                                onChange={(e) => {
+                                  setReportReason(e.target.value)
+                                  setReportErr("")
+                                }}
+                                placeholder="Nhập lý do báo cáo đánh giá vi phạm / sai sự thật (5–500 ký tự)..."
+                                className="input min-h-12 h-auto py-2 text-sm"
+                              />
+                              {reportErr && (
+                                <p role="alert" className="text-xs font-medium text-warn">
+                                  {reportErr}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="submit"
+                                  disabled={reportBusyId === rv.reviewId}
+                                  className="btn-primary min-h-9 px-3.5 text-xs font-semibold"
+                                >
+                                  {reportBusyId === rv.reviewId ? "Đang gửi..." : "Gửi báo cáo"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReportingReviewId(null)
+                                    setReportErr("")
+                                  }}
+                                  className="btn-ghost min-h-9 px-3.5 text-xs font-semibold"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </li>
                       ))}
                     </ul>

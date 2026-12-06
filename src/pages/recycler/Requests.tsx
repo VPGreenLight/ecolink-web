@@ -24,6 +24,7 @@ import { ApiError } from "@/lib/api"
 import { hasLiveBackendAuth } from "@/lib/session"
 import {
   COMPLAINT_CATEGORY_LABELS,
+  COMPLAINT_OUTCOME_LABELS,
   fetchMyComplaints,
   submitComplaint,
   uploadComplaintEvidence,
@@ -139,7 +140,7 @@ export default function Requests() {
         if (active) setLoading(false)
       })
     if (hasLiveBackendAuth()) {
-      void fetchMyComplaints({ role: "all", pageSize: 100 })
+      void fetchMyComplaints({ role: "all", pageSize: 50 })
         .then((res) => {
           if (active && res.success && res.data) {
             setMyComplaints(res.data.items)
@@ -302,7 +303,7 @@ export default function Requests() {
       setCmpDesc("")
       setCmpFiles([])
       if (hasLiveBackendAuth()) {
-        void fetchMyComplaints({ role: "all", pageSize: 100 })
+        void fetchMyComplaints({ role: "all", pageSize: 50 })
           .then((listRes) => {
             if (listRes.success && listRes.data) {
               setMyComplaints(listRes.data.items)
@@ -526,7 +527,14 @@ export default function Requests() {
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line-soft pt-2.5">
-                    {h.status === "collected" ? (
+                    {h.rawStatus?.toLowerCase() === "disputed" ? (
+                      <Link
+                        to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
+                        className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:text-brand-deep"
+                      >
+                        Xem biên nhận
+                      </Link>
+                    ) : h.status === "collected" ? (
                       <Link
                         to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
                         className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:text-brand-deep"
@@ -559,19 +567,38 @@ export default function Requests() {
                         </button>
                       </>
                     ) : h.fromBackend && h.status === "done" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComplaintOrder(h)
-                          setCmpCategory("ScaleDiscrepancy")
-                          setCmpDesc("")
-                          setCmpFiles([])
-                          setCmpErr("")
-                        }}
-                        className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline"
-                      >
-                        Khiếu nại giao dịch
-                      </button>
+                      <>
+                        <Link
+                          to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
+                          className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:underline"
+                        >
+                          Xem biên nhận
+                        </Link>
+                        <span className="text-muted">·</span>
+                        {myComplaints.some(
+                          (c) =>
+                            c.requestId === h.id &&
+                            (c.status === "Open" || c.status === "Investigating"),
+                        ) ? (
+                          <span className="inline-flex min-h-9 items-center text-sm font-medium text-muted">
+                            Đang có khiếu nại
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setComplaintOrder(h)
+                              setCmpCategory("ScaleDiscrepancy")
+                              setCmpDesc("")
+                              setCmpFiles([])
+                              setCmpErr("")
+                            }}
+                            className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline"
+                          >
+                            Khiếu nại giao dịch
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <span className="text-sm text-muted">—</span>
                     )}
@@ -604,7 +631,16 @@ export default function Requests() {
                     )}
                   </Td>
                   <Td>
-                    {h.status === "collected" ? (
+                    {h.rawStatus?.toLowerCase() === "disputed" ? (
+                      <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+                        <Link
+                          to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
+                          className="inline-flex min-h-10 items-center text-sm font-semibold text-brand hover:text-brand-deep"
+                        >
+                          Xem biên nhận
+                        </Link>
+                      </div>
+                    ) : h.status === "collected" ? (
                       <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
                         <Link
                           to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
@@ -639,19 +675,38 @@ export default function Requests() {
                         </button>
                       </div>
                     ) : h.fromBackend && h.status === "done" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComplaintOrder(h)
-                          setCmpCategory("ScaleDiscrepancy")
-                          setCmpDesc("")
-                          setCmpFiles([])
-                          setCmpErr("")
-                        }}
-                        className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline"
-                      >
-                        Khiếu nại giao dịch
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
+                        <Link
+                          to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
+                          className="inline-flex min-h-10 items-center text-sm font-semibold text-brand hover:underline"
+                        >
+                          Xem biên nhận
+                        </Link>
+                        <span className="text-muted">·</span>
+                        {myComplaints.some(
+                          (c) =>
+                            c.requestId === h.id &&
+                            (c.status === "Open" || c.status === "Investigating"),
+                        ) ? (
+                          <span className="inline-flex min-h-10 items-center text-sm font-medium text-muted">
+                            Đang có khiếu nại
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setComplaintOrder(h)
+                              setCmpCategory("ScaleDiscrepancy")
+                              setCmpDesc("")
+                              setCmpFiles([])
+                              setCmpErr("")
+                            }}
+                            className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline"
+                          >
+                            Khiếu nại giao dịch
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <span className="text-sm text-muted">—</span>
                     )}
@@ -808,8 +863,10 @@ export default function Requests() {
             />
           </label>
 
-          <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
-            Ảnh hiện trường / biên nhận bằng chứng (tùy chọn, tối đa 5 ảnh JPG/PNG/WEBP ≤ 10 MB)
+          <div className="flex flex-col gap-1.5 text-sm">
+            <span className="font-semibold text-ink">
+              Ảnh hiện trường / biên nhận bằng chứng (tùy chọn, tối đa 5 ảnh JPG/PNG/WEBP ≤ 10 MB)
+            </span>
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
@@ -817,7 +874,21 @@ export default function Requests() {
               onChange={(e) => handleComplaintFileChange(e.target.files)}
               className="min-h-11 py-2 text-sm font-normal text-muted"
             />
-          </label>
+            {cmpFiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-brand-deep">
+                <span>
+                  Đã chọn {cmpFiles.length} ảnh: {cmpFiles.map((f) => f.name).join(", ")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCmpFiles([])}
+                  className="font-semibold text-warn hover:underline"
+                >
+                  Xóa ảnh đã chọn
+                </button>
+              </div>
+            )}
+          </div>
 
           {cmpErr && (
             <p
@@ -838,38 +909,78 @@ export default function Requests() {
 
       {myComplaints.length > 0 && (
         <section className="card flex flex-col gap-3 p-5">
-          <div>
-            <h2 className="text-base font-bold text-ink">
-              Khiếu nại giao dịch liên quan ({myComplaints.length})
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-muted">
-              Hạn khiếu nại: 7 ngày kể từ bàn giao/hủy · Tối đa 1 phiếu đang xử lý cho mỗi đơn · Mô tả từ 15–2000 ký tự.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Khiếu nại giao dịch liên quan ({myComplaints.length})
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Hạn khiếu nại: 7 ngày kể từ khi biên nhận xác nhận hoàn tất · Tối đa 1 phiếu đang xử lý cho mỗi đơn · Mô tả từ 15–2000 ký tự.
+              </p>
+            </div>
+            <Link to="/feedback" className="btn-outline min-h-9 px-3 text-xs font-semibold">
+              Mở trang Khiếu nại &amp; Hỗ trợ
+            </Link>
           </div>
           <ul className="grid gap-3 md:grid-cols-2">
-            {paginateItems(myComplaints, cmpPage, FIXED_PAGE_SIZE).map((c) => (
-              <li
-                key={c.complaintId}
-                className="rounded-xl border border-line-soft bg-surface-2/60 p-3.5 text-sm leading-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-ink">{c.complaintCode}</span>
-                  <span className="rounded-full bg-surface-3 px-2.5 py-0.5 font-semibold text-brand-deep">
-                    {COMPLAINT_STATUS_LABELS[c.status] ?? c.status}
-                  </span>
-                </div>
-                <p className="mt-1 text-muted">
-                  Đơn {c.requestCode} · {COMPLAINT_CATEGORY_LABELS[c.category] || c.category} · Bên gửi:{" "}
-                  <b>{c.complainantRole}</b>
-                </p>
-                <p className="mt-1.5 text-body">{c.description}</p>
-                {c.resolutionOutcome && (
-                  <div className="mt-2 rounded-lg border border-brand/20 bg-mint/10 p-2 text-brand-deep">
-                    <b>Kết luận ({c.resolutionOutcome}):</b> {c.resolutionNote}
+            {paginateItems(myComplaints, cmpPage, FIXED_PAGE_SIZE).map((c) => {
+              const roleLabel =
+                c.complainantRole === "Citizen"
+                  ? "Người dân"
+                  : c.complainantRole === "Recycler"
+                    ? "Cơ sở thu mua"
+                    : c.complainantRole
+              return (
+                <li
+                  key={c.complaintId}
+                  className="rounded-xl border border-line-soft bg-surface-2/60 p-3.5 text-sm leading-6"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-ink">{c.complaintCode}</span>
+                    <span className="rounded-full bg-surface-3 px-2.5 py-0.5 font-semibold text-brand-deep">
+                      {COMPLAINT_STATUS_LABELS[c.status] ?? c.status}
+                    </span>
                   </div>
-                )}
-              </li>
-            ))}
+                  <p className="mt-1 text-muted">
+                    Đơn {c.requestCode} · {COMPLAINT_CATEGORY_LABELS[c.category] || c.category} · Bên gửi:{" "}
+                    <b>{roleLabel}</b>
+                  </p>
+                  <p className="mt-1.5 text-body">{c.description}</p>
+                  {c.evidencePhotoUrls && c.evidencePhotoUrls.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {c.evidencePhotoUrls.map((url, idx) => (
+                        <a
+                          key={`${c.complaintId}-req-ev-${idx}`}
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block size-14 overflow-hidden rounded-lg border border-line bg-white"
+                          title={`Xem ảnh minh chứng #${idx + 1}`}
+                        >
+                          <img
+                            src={url}
+                            alt={`Bằng chứng #${idx + 1}`}
+                            className="size-full object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  {(c.resolutionOutcome || c.resolutionNote) && (
+                    <div className="mt-2 rounded-lg border border-brand/20 bg-mint/10 p-2 text-brand-deep">
+                      <b>
+                        Kết luận
+                        {c.resolutionOutcome
+                          ? ` (${COMPLAINT_OUTCOME_LABELS[c.resolutionOutcome] ?? c.resolutionOutcome})`
+                          : ""}
+                        :
+                      </b>{" "}
+                      {c.resolutionNote}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
           </ul>
           <PaginationBar
             page={cmpPage}

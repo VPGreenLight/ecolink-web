@@ -7,7 +7,13 @@ import { FLOWS, KIND_LABEL } from "@/data/cashflow"
 import { fmtVnd } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
-import { fetchUserTransactions, type TransactionHistoryDto } from "@/lib/recyclerWorkflowApi"
+import {
+  fetchUserHandoverRequestsList,
+  fetchUserTransactions,
+  formatOrderDisplayCode,
+  type HandoverRequestDetailApiDto,
+  type TransactionHistoryDto,
+} from "@/lib/recyclerWorkflowApi"
 import { hasLiveBackendAuth } from "@/lib/session"
 
 /** U-09 / U-14 Lịch sử biên nhận bàn giao phế liệu.
@@ -17,6 +23,8 @@ import { hasLiveBackendAuth } from "@/lib/session"
 export default function Transactions() {
   const liveAuth = hasLiveBackendAuth()
   const [liveData, setLiveData] = useState<TransactionHistoryDto | null>(null)
+  const [pendingReceipts, setPendingReceipts] = useState<HandoverRequestDetailApiDto[]>([])
+  const [disputedReceipts, setDisputedReceipts] = useState<HandoverRequestDetailApiDto[]>([])
   const [fromBackend, setFromBackend] = useState(false)
   const [loading, setLoading] = useState<boolean>(() => initApiLoading(true))
   const [search, setSearch] = useState("")
@@ -28,12 +36,26 @@ export default function Transactions() {
     let active = true
     async function load() {
       try {
-        const res = await fetchUserTransactions(undefined, undefined, 1, 100)
+        const [res, handoversRes] = await Promise.all([
+          fetchUserTransactions(undefined, undefined, 1, 100),
+          !isSsrSmokeTest() && liveAuth
+            ? fetchUserHandoverRequestsList(undefined, 1, 50)
+            : Promise.resolve({ items: [] as HandoverRequestDetailApiDto[], fromBackend: false }),
+        ])
         if (!active) return
         if (res.fromBackend || res.data.items.length > 0) {
           setLiveData(res.data)
           setFromBackend(res.fromBackend)
         }
+        const awaiting = handoversRes.items.filter((hr) => {
+          const st = (hr.status || "").toLowerCase()
+          return st === "awaitingconfirmation" || (hr.hasReceipt && st !== "completed" && st !== "disputed")
+        })
+        const disputed = handoversRes.items.filter(
+          (hr) => (hr.status || "").toLowerCase() === "disputed",
+        )
+        setPendingReceipts(awaiting)
+        setDisputedReceipts(disputed)
       } finally {
         if (active) setLoading(false)
       }
@@ -42,7 +64,7 @@ export default function Transactions() {
     return () => {
       active = false
     }
-  }, [])
+  }, [liveAuth])
 
   const showOfflineDemo = isSsrSmokeTest() && !loading && !fromBackend && !liveAuth
   const receiptFlows = FLOWS.filter((f) => f.kind !== "fee")
@@ -60,7 +82,98 @@ export default function Transactions() {
         eyebrow="BIÊN NHẬN & GIAO DỊCH"
         title="Lịch sử biên nhận bàn giao"
         body="Lưu trữ các biên nhận bàn giao phế liệu đã xác nhận hoàn tất và tổng giá trị đối tác thanh toán trực tiếp."
+        action={
+          <Link to="/user/receipt" className="btn-primary min-h-11 px-4 text-sm font-semibold">
+            {pendingReceipts.length > 0
+              ? `Xác nhận biên nhận (${pendingReceipts.length})`
+              : "Xác nhận biên nhận"}
+          </Link>
+        }
       />
+
+      {pendingReceipts.length > 0 && (
+        <section className="card flex flex-col gap-3 border-amber-300/80 bg-amber-50/45 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Biên nhận đang chờ bạn xác nhận ({pendingReceipts.length})
+              </h2>
+              <p className="mt-0.5 text-sm text-muted">
+                Cơ sở thu mua đã cân thực tế và lập biên nhận. Vui lòng đối chiếu khối lượng để hoàn tất giao dịch hoặc khiếu nại nếu sai lệch.
+              </p>
+            </div>
+          </div>
+          <ul className="flex flex-col gap-2.5">
+            {pendingReceipts.map((item) => {
+              const code = item.requestCode || formatOrderDisplayCode(item.id)
+              return (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-ink">{code}</span>
+                      <Status tone="wait">Chờ xác nhận</Status>
+                      {item.recycler?.name && (
+                        <span className="text-sm font-semibold text-ink">{item.recycler.name}</span>
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-xs text-muted">
+                      {item.pickupAddress}
+                      {item.createdAt
+                        ? ` · Tạo lúc ${new Date(item.createdAt).toLocaleDateString("vi-VN")}`
+                        : ""}
+                    </p>
+                  </div>
+                  <Link
+                    to={`/user/receipt?orderId=${encodeURIComponent(item.id)}`}
+                    className="btn-primary min-h-10 shrink-0 px-4 text-sm font-semibold"
+                  >
+                    Xem &amp; Xác nhận biên nhận
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {disputedReceipts.length > 0 && (
+        <section className="card flex flex-col gap-3 border-warn/35 bg-warn/5 p-5">
+          <h2 className="text-base font-bold text-ink">
+            Biên nhận đang khiếu nại ({disputedReceipts.length})
+          </h2>
+          <ul className="flex flex-col gap-2.5">
+            {disputedReceipts.map((item) => {
+              const code = item.requestCode || formatOrderDisplayCode(item.id)
+              return (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/25 bg-white px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-ink">{code}</span>
+                      <Status tone="wait">Đang khiếu nại</Status>
+                      {item.recycler?.name && (
+                        <span className="text-sm font-semibold text-ink">{item.recycler.name}</span>
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-xs text-muted">{item.pickupAddress}</p>
+                  </div>
+                  <Link
+                    to={`/user/receipt?orderId=${encodeURIComponent(item.id)}`}
+                    className="btn-outline min-h-10 shrink-0 px-4 text-sm font-semibold"
+                  >
+                    Xem biên nhận đang khiếu nại
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Stat

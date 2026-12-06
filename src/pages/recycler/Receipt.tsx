@@ -87,6 +87,7 @@ export default function Receipt() {
   const [existingProofUrls, setExistingProofUrls] = useState<string[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [sent, setSent] = useState(false)
+  const [isDisputed, setIsDisputed] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [previewData, setPreviewData] = useState<ReceiptDto | null>(null)
@@ -144,7 +145,11 @@ export default function Receipt() {
         if (!active) return
 
         const candidates = ordersRes.orders.filter(
-          (o) => o.status === "accepted" || o.status === "collected" || o.status === "done",
+          (o) =>
+            o.status === "accepted" ||
+            o.status === "collected" ||
+            o.status === "done" ||
+            o.rawStatus?.toLowerCase() === "disputed",
         )
         setEligibleOrders(candidates)
         hasLoadedOrdersRef.current = true
@@ -212,12 +217,25 @@ export default function Receipt() {
 
           setOrderUnitPrice(resolvedUnitPrice)
           setH(resolvedHandover)
+          setIsDisputed(
+            found?.rawStatus?.toLowerCase() === "disputed" ||
+              detail?.status === "Disputed" ||
+              existingReceipt?.requestStatus === "Disputed",
+          )
 
           if (existingReceipt) {
             setSent(true)
             setExistingProofUrls(existingReceipt.scaleProofPhotoUrls ?? [])
+            const reqStatusVi =
+              existingReceipt.requestStatus === "Completed"
+                ? "Hoàn tất"
+                : existingReceipt.requestStatus === "AwaitingConfirmation"
+                  ? "Chờ người dân xác nhận"
+                  : existingReceipt.requestStatus === "Disputed"
+                    ? "Đang tranh chấp"
+                    : existingReceipt.requestStatus
             setStatusMessage(
-              `Đơn này đã có biên nhận #${existingReceipt.receiptCode || existingReceipt.receiptId} (trạng thái: ${existingReceipt.requestStatus}).`,
+              `Đơn này đã có biên nhận #${existingReceipt.receiptCode || existingReceipt.receiptId} (trạng thái: ${reqStatusVi}).`,
             )
             if (existingReceipt.lines && existingReceipt.lines.length > 0) {
               setRows(
@@ -563,12 +581,22 @@ export default function Receipt() {
                               {o.date} · {o.slot} · {o.address}
                             </p>
                           </div>
-                          <Status tone={o.status === "done" || o.status === "collected" ? "ok" : "wait"}>
-                            {o.status === "accepted"
-                              ? "Chờ lập biên nhận"
-                              : o.status === "collected"
-                                ? "Đã gửi biên nhận"
-                                : "Hoàn tất"}
+                          <Status
+                            tone={
+                              o.rawStatus?.toLowerCase() === "disputed"
+                                ? "wait"
+                                : o.status === "done" || o.status === "collected"
+                                  ? "ok"
+                                  : "wait"
+                            }
+                          >
+                            {o.rawStatus?.toLowerCase() === "disputed"
+                              ? "Đang tranh chấp"
+                              : o.status === "accepted"
+                                ? "Chờ lập biên nhận"
+                                : o.status === "collected"
+                                  ? "Đã gửi biên nhận"
+                                  : "Hoàn tất"}
                           </Status>
                         </button>
                       </li>
@@ -641,8 +669,14 @@ export default function Receipt() {
                     <h3 id="receipt-modal-title" className="font-bold text-ink">
                       {h.address}
                     </h3>
-                    <Status tone={sent || h.status === "done" ? "ok" : "wait"}>
-                      {sent ? "Đã gửi biên nhận" : h.status === "done" ? "Hoàn tất" : "Chờ lập biên nhận"}
+                    <Status tone={isDisputed ? "wait" : sent || h.status === "done" ? "ok" : "wait"}>
+                      {isDisputed
+                        ? "Đang tranh chấp"
+                        : h.status === "done"
+                          ? "Hoàn tất"
+                          : sent
+                            ? "Đã gửi biên nhận"
+                            : "Chờ lập biên nhận"}
                     </Status>
                   </div>
                   <p className="mt-0.5 text-sm text-muted tabular-nums">

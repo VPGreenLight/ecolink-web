@@ -1810,8 +1810,16 @@ export default function Chat() {
           }
         : {
             to: `/user/receipt?orderId=${encodeURIComponent(currentOrderId)}`,
-            label: "Kiểm tra & Xác nhận",
+            label: "Xác nhận biên nhận",
           }
+    }
+    if (statusLower === "disputed") {
+      return {
+        to: isRecycler
+          ? `/recycler/receipt?orderId=${encodeURIComponent(currentOrderId)}`
+          : `/user/receipt?orderId=${encodeURIComponent(currentOrderId)}`,
+        label: "Xem biên nhận khiếu nại",
+      }
     }
     if (statusLower === "completed") {
       return isRecycler
@@ -1987,16 +1995,27 @@ export default function Chat() {
                 Cân &amp; Lập biên nhận
               </Link>
             )}
-            {(rawSt === "awaitingconfirmation" || rawSt === "collected" || rawSt === "completed") && (
+            {(rawSt === "awaitingconfirmation" ||
+              rawSt === "collected" ||
+              rawSt === "completed" ||
+              rawSt === "disputed") && (
               <Link
                 to={
                   isRecycler
                     ? `/recycler/receipt?orderId=${encodeURIComponent(oId)}`
                     : `/user/receipt?orderId=${encodeURIComponent(oId)}`
                 }
-                className="btn-outline min-h-8 px-2.5 text-[11px] font-semibold"
+                className={
+                  !isRecycler && (rawSt === "awaitingconfirmation" || rawSt === "collected")
+                    ? "btn-primary min-h-8 px-2.5 text-[11px] font-semibold"
+                    : "btn-outline min-h-8 px-2.5 text-[11px] font-semibold"
+                }
               >
-                {isRecycler ? "Xem biên nhận" : "Biên nhận"}
+                {isRecycler
+                  ? "Xem biên nhận"
+                  : rawSt === "awaitingconfirmation" || rawSt === "collected"
+                    ? "Xác nhận biên nhận"
+                    : "Xem biên nhận"}
               </Link>
             )}
           </div>
@@ -2725,11 +2744,20 @@ export default function Chat() {
                 )}
 
               {currentOrderId &&
-                (thread?.isProposalLocked || statusLower === "completed") &&
+                (thread?.isProposalLocked ||
+                  statusLower === "completed" ||
+                  statusLower === "awaitingconfirmation" ||
+                  statusLower === "collected" ||
+                  statusLower === "disputed") &&
                 (nextStepAction.to ? (
                   <Link
                     to={nextStepAction.to}
-                    className="btn-outline hidden lg:inline-flex min-h-9 px-3 text-[13px] font-semibold"
+                    className={`${
+                      !isRecycler &&
+                      (statusLower === "awaitingconfirmation" || statusLower === "collected")
+                        ? "btn-primary"
+                        : "btn-outline"
+                    } hidden lg:inline-flex min-h-9 px-3 text-[13px] font-semibold`}
                   >
                     {nextStepAction.label}
                   </Link>
@@ -2878,11 +2906,20 @@ export default function Chat() {
                     Chốt lịch
                   </button>
                 )}
-                {(thread.isProposalLocked || statusLower === "completed") &&
+                {(thread.isProposalLocked ||
+                  statusLower === "completed" ||
+                  statusLower === "awaitingconfirmation" ||
+                  statusLower === "collected" ||
+                  statusLower === "disputed") &&
                   (nextStepAction.to ? (
                     <Link
                       to={nextStepAction.to}
-                      className="inline-flex min-h-8 items-center rounded-full border border-brand/35 bg-white px-3 text-xs font-semibold text-brand-deep transition-colors hover:bg-brand/10 lg:hidden"
+                      className={
+                        !isRecycler &&
+                        (statusLower === "awaitingconfirmation" || statusLower === "collected")
+                          ? "btn-primary inline-flex min-h-8 items-center rounded-full px-3 text-xs font-semibold lg:hidden"
+                          : "inline-flex min-h-8 items-center rounded-full border border-brand/35 bg-white px-3 text-xs font-semibold text-brand-deep transition-colors hover:bg-brand/10 lg:hidden"
+                      }
                     >
                       {nextStepAction.label}
                     </Link>
