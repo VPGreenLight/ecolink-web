@@ -144,10 +144,10 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
               <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto sm:h-7" />
             </Link>
           ) : (
-            <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto shrink-0 sm:h-7" />
+            <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-4 w-auto shrink-0 sm:h-[18px]" />
           )}
           {role !== "recycler" && (
-            <span className="shrink-0 rounded-md bg-brand/10 px-2 py-1 text-[10px] font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]">
+            <span className="shrink-0 rounded-md bg-brand/10 px-2.5 py-1 text-[11px] font-bold tracking-[0.08em] text-brand uppercase sm:text-xs">
               {ROLE_LABEL[role]}
             </span>
           )}
@@ -205,9 +205,13 @@ export default function AdminShell({ role }: { role: "recycler" | "staff" | "adm
         >
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-line-soft px-4 lg:hidden">
             <div className="flex items-center gap-2">
-              <img src="/assets/brand/logo1.png" alt="EcoLink" className="h-6 w-auto" />
+              <img
+                src="/assets/brand/logo1.png"
+                alt="EcoLink"
+                className={role === "recycler" ? "h-6 w-auto" : "h-4 w-auto"}
+              />
               {role !== "recycler" && (
-                <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase">
+                <span className="rounded-md bg-brand/10 px-2.5 py-1 text-[11px] font-bold tracking-[0.08em] text-brand uppercase">
                   {ROLE_LABEL[role]}
                 </span>
               )}

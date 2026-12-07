@@ -50,6 +50,7 @@ Desktop.ini
 .agent/
 .claude/
 AGENTS.md
+CLAUDE.md
 GEMINI.md
 
 # --- KHÔNG ignore public/assets ---

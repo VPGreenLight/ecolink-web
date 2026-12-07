@@ -30,7 +30,7 @@ import {
   rotateRefreshTokenSingleFlight,
   type ApiResponse,
 } from "@/lib/api"
-import { getAccessToken, getRefreshToken } from "@/lib/session"
+import { getAccessToken, getRefreshToken, updateSession } from "@/lib/session"
 
 export type ServiceTierName = "Basic" | "Premium" | "Pro"
 
@@ -293,6 +293,10 @@ export function setLocalEntitlements(next: UserEntitlementSummaryDto) {
       // ignore storage quota errors
     }
   }
+  updateSession({
+    isAdFree: next.isAdFree,
+    currentTier: next.currentTier,
+  })
   emitEntitlements()
 }
 

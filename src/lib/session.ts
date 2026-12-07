@@ -97,6 +97,8 @@ export type Session = {
   avatarUrl?: string | null
   status?: string
   isGoogleAuth?: boolean
+  currentTier?: string
+  isAdFree?: boolean
   currentGreenPoints?: number
   treeLevel?: number
   totalRecycledKg?: number
@@ -147,6 +149,8 @@ function normalizeSessionObject(
     ...(v.avatarUrl !== undefined ? { avatarUrl: v.avatarUrl } : {}),
     ...(typeof v.status === "string" ? { status: v.status } : {}),
     ...(typeof v.isGoogleAuth === "boolean" ? { isGoogleAuth: v.isGoogleAuth } : {}),
+    ...(typeof v.currentTier === "string" ? { currentTier: v.currentTier } : {}),
+    ...(typeof v.isAdFree === "boolean" ? { isAdFree: v.isAdFree } : {}),
     ...(typeof v.currentGreenPoints === "number"
       ? { currentGreenPoints: v.currentGreenPoints }
       : {}),

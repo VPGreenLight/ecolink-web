@@ -894,8 +894,8 @@ export default function Feedback() {
             <p className="eyebrow">CẦN XỬ LÝ KHẨN</p>
             <p className="mt-2 text-sm font-bold text-ink">Tổng đài điều phối EcoLink</p>
             <p className="mt-1 text-sm leading-6 text-muted">
-              Hotline <b className="text-ink">1900 8828</b> (8:00 – 18:00 hằng ngày) hoặc{" "}
-              <b className="text-ink">hotro@ecolink.vn</b>.
+              Hotline <b className="text-ink">0862502458</b> (8:00 – 18:00 hằng ngày) hoặc{" "}
+              <b className="text-ink">giangnd.dev@gmail.com</b>.
             </p>
           </section>
         </aside>

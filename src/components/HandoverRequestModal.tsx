@@ -52,6 +52,7 @@ export interface HandoverCreatedPayload {
   weightKg: number
   unitPricePerKg: number
   categoryCode: string
+  lines?: Array<{ wasteId: string; kg: number; unitPrice: number }>
 }
 
 interface HandoverRequestModalProps {
@@ -60,6 +61,7 @@ interface HandoverRequestModalProps {
   initialPartnerId?: string
   initialPartnerName?: string
   initialWaste?: string
+  lockPartner?: boolean
   onCreated: (created: HandoverCreatedPayload) => void
 }
 
@@ -70,6 +72,7 @@ export default function HandoverRequestModal({
   initialPartnerId = "",
   initialPartnerName = "",
   initialWaste = "",
+  lockPartner = false,
   onCreated,
 }: HandoverRequestModalProps) {
   const session = useSession()
@@ -111,6 +114,7 @@ export default function HandoverRequestModal({
   const [selectedPartnerName, setSelectedPartnerName] = useState<string>(
     initialPartnerName || DEFAULT_PARTNER_NAME,
   )
+  const [partnerLocked, setPartnerLocked] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [err, setErr] = useState("")
 
@@ -130,14 +134,11 @@ export default function HandoverRequestModal({
   useEffect(() => {
     if (!open) return
     setErr("")
+    setPartnerLocked(Boolean(lockPartner && (initialPartnerId || initialPartnerName)))
+    setRows([{ wasteId: initialWaste || defaultWasteId, kg: 3 }])
     if (initialPartnerId) setSelectedPartnerId(initialPartnerId)
     if (initialPartnerName) setSelectedPartnerName(initialPartnerName)
-    if (initialWaste) {
-      setRows((prev) =>
-        prev.length === 1 ? [{ ...prev[0], wasteId: initialWaste }] : prev,
-      )
-    }
-  }, [open, initialPartnerId, initialPartnerName, initialWaste])
+  }, [open, lockPartner, initialPartnerId, initialPartnerName, initialWaste, defaultWasteId])
 
   useEffect(() => {
     if (availableWastes.length === 0) return
@@ -265,6 +266,11 @@ export default function HandoverRequestModal({
         weightKg: totalKg,
         unitPricePerKg: primaryPrice,
         categoryCode: WASTE_TO_CAT[primaryWaste] ?? primaryWaste,
+        lines: rows.map((r) => ({
+          wasteId: r.wasteId,
+          kg: r.kg,
+          unitPrice: partnerPriceOf(r.wasteId),
+        })),
       })
     } catch (error) {
       setErr(error instanceof Error ? error.message : "Không thể tạo yêu cầu bàn giao.")
@@ -289,7 +295,9 @@ export default function HandoverRequestModal({
           <div className="mb-4 flex items-start justify-between gap-3 border-b border-line-soft pb-3.5">
             <div>
               <p className="eyebrow">ĐẶT LỊCH BÀN GIAO TRONG CHAT</p>
-              <h2 className="mt-0.5 text-lg font-bold text-ink">Tạo yêu cầu bàn giao mới</h2>
+              <h2 className="mt-0.5 text-lg font-bold text-ink">
+                {partnerLocked ? "Tạo thêm đơn bàn giao mới" : "Tạo yêu cầu bàn giao mới"}
+              </h2>
               <FormRequiredLegend className="mt-1" />
             </div>
             <button
@@ -303,31 +311,62 @@ export default function HandoverRequestModal({
           </div>
 
           <form noValidate onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-            <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
-              <span>
-                Cơ sở thu mua tiếp nhận đơn <RequiredMark />
-              </span>
-              <select
-                value={selectedPartnerId}
-                onChange={(e) => {
-                  const nextId = e.target.value
-                  setSelectedPartnerId(nextId)
-                  const matched = partners.find((p) => p.id === nextId)
-                  if (matched) setSelectedPartnerName(matched.facilityName)
-                  else if (nextId === DEFAULT_PARTNER_ID) setSelectedPartnerName(DEFAULT_PARTNER_NAME)
-                }}
-                className="input min-h-12 text-base sm:text-[15px]"
-              >
-                {partners.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.facilityName} · {p.address}
-                  </option>
-                ))}
-                {!partners.some((p) => p.id === DEFAULT_PARTNER_ID) && (
-                  <option value={DEFAULT_PARTNER_ID}>{DEFAULT_PARTNER_NAME} (Mặc định)</option>
-                )}
-              </select>
-            </label>
+            {partnerLocked ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand/6 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <span className="block text-xs font-medium text-muted">
+                    Cơ sở thu mua trong phòng chat
+                  </span>
+                  <span className="block truncate text-sm font-bold text-brand-deep">
+                    {selectedPartnerName || initialPartnerName || "Cơ sở thu mua"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPartnerLocked(false)}
+                  className="shrink-0 rounded-full border border-line bg-white px-3 py-1 text-xs font-semibold text-body transition-colors hover:border-brand/40 hover:text-ink"
+                >
+                  Đổi cơ sở khác
+                </button>
+              </div>
+            ) : (
+              <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
+                <span>
+                  Cơ sở thu mua tiếp nhận đơn <RequiredMark />
+                </span>
+                <select
+                  value={selectedPartnerId}
+                  onChange={(e) => {
+                    const nextId = e.target.value
+                    setSelectedPartnerId(nextId)
+                    const matched = partners.find((p) => p.id === nextId)
+                    if (matched) setSelectedPartnerName(matched.facilityName)
+                    else if (nextId === initialPartnerId && initialPartnerName) {
+                      setSelectedPartnerName(initialPartnerName)
+                    } else if (nextId === DEFAULT_PARTNER_ID) {
+                      setSelectedPartnerName(DEFAULT_PARTNER_NAME)
+                    }
+                  }}
+                  className="input min-h-12 text-base sm:text-[15px]"
+                >
+                  {initialPartnerId &&
+                    !partners.some((p) => p.id === initialPartnerId) &&
+                    initialPartnerId !== DEFAULT_PARTNER_ID && (
+                      <option value={initialPartnerId}>
+                        {initialPartnerName || "Cơ sở đang chọn"}
+                      </option>
+                    )}
+                  {partners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.facilityName} · {p.address}
+                    </option>
+                  ))}
+                  {!partners.some((p) => p.id === DEFAULT_PARTNER_ID) && (
+                    <option value={DEFAULT_PARTNER_ID}>{DEFAULT_PARTNER_NAME} (Mặc định)</option>
+                  )}
+                </select>
+              </label>
+            )}
 
             <div className="rounded-xl border border-line bg-surface-2/50 p-3.5">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -508,7 +547,13 @@ export default function HandoverRequestModal({
                 disabled={submitting}
                 className="btn-primary min-h-11 px-5 text-sm font-semibold"
               >
-                {submitting ? "Đang gửi yêu cầu..." : "Tạo yêu cầu & mở chat"}
+                {submitting
+                  ? partnerLocked
+                    ? "Đang tạo đơn..."
+                    : "Đang gửi yêu cầu..."
+                  : partnerLocked
+                    ? "Tạo đơn trong phòng chat"
+                    : "Tạo yêu cầu & mở chat"}
               </button>
             </div>
           </form>

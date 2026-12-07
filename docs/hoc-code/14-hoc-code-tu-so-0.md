@@ -37,8 +37,8 @@ Mỗi từ gồm: **nghĩa đời thường** — *trong dự án này nằm ở
 - **Node.js / npm** — bộ máy + chợ công cụ chạy trên máy tính (không phải trong trình duyệt) — *bạn gõ `npm run dev`*.
 - **Vite** — "máy chạy thử" kiêm "người đưa thư tốc hành": Ctrl+S là tự cập nhật trình duyệt — *ẩn bên trong `npm run dev`*.
 - **Build** — đóng gói code thành bản chạy thật nhẹ và nhanh — *`npm run build`*.
-- **Backend / API / Database** — "hậu trường": máy chủ xử lý + công thức nhận/gửi dữ liệu + kho lưu trữ lâu dài — *dự án CHƯA có, xem tài liệu 15*.
-- **localStorage** — "ngăn kéo nhớ tạm" của trình duyệt, xoá là mất — *nơi app nhớ "bạn đang đăng nhập vai gì"*.
+- **Backend / API / Database** — "hậu trường": máy chủ xử lý + công thức nhận/gửi dữ liệu + kho lưu trữ lâu dài — *dự án ĐÃ có: .NET WebApi ở repo khác; frontend gọi `/api/v1/*` (xem chương `05b`)*.
+- **localStorage** — "ngăn kéo nhớ tạm" của trình duyệt, xoá là mất — *nơi app nhớ "bạn đang đăng nhập vai gì" (không chứa token — token ở RAM + cookie)*.
 - **Git / Commit / Repo** — hệ thống điểm lưu + thư viện code — *xem tài liệu 13 §0.4*.
 
 ---
@@ -211,7 +211,7 @@ export type Waste = {
 />
 ```
 
-Danh sách component dùng chung nằm ở `src/components/` (Layout, Navbar, Portal, AuthForm…) và `src/components/admin/` (Shell, Assistant…).
+Danh sách component dùng chung nằm ở `src/components/` (Layout, Navbar, Portal, AuthForm, PaginationBar…) và `src/components/admin/` (Shell, ui, PlatformPoliciesTab).
 
 **Nhìn vào đâu.** `src/components/Portal.tsx` — nơi định nghĩa `PageHead` và `Field`: xem phần khai báo "component này nhận những nguyên liệu gì" (gọi là **props**), và phần thân dùng chúng để dựng tiêu đề.
 

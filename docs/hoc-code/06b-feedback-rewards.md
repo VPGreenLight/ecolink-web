@@ -1,427 +1,223 @@
-# 06b · Feedback & Rewards
+# 06b · Góp ý & Đổi thưởng
 
-Hai trang này dạy hai kỹ năng khác nhau:
+| Trang | File | Dòng | Việc chính |
+| --- | --- | --- | --- |
+| Góp ý & khiếu nại | `pages/Feedback.tsx` | 905 | gửi khiếu nại kèm ảnh, đánh giá giao dịch, xem lại |
+| Đổi thưởng | `pages/Rewards.tsx` | 899 | ví điểm, đổi quà, điểm danh, cây ảo |
 
-- `Feedback.tsx` (458 dòng) — **form có kiểm tra dữ liệu**: state từng ô, validate,
-  hiện lỗi, màn hình xác nhận.
-- `Rewards.tsx` (403 dòng) — **dữ liệu dẫn xuất**: từ một con số điểm, tính ra
-  tiến độ, trạng thái nút, nhãn tồn kho.
+> ⚠️ Bản 10/2026: `Feedback` là form góp ý đơn giản, `Rewards` đọc điểm từ
+> `data/rewards` và nút "Đổi ngay" **không có `onClick`**. **Giờ cả hai gọi API
+> thật**: gửi khiếu nại có ảnh bằng chứng, đổi quà trừ điểm thật, kiểm tra tồn kho.
+> Nút chết đã được nối.
 
 ---
 
-# PHẦN 1 — `pages/Feedback.tsx`
+# 1. `Feedback.tsx` (905 dòng) — ba khối, một trang
 
-## 1.1 Bài toán
-
-Người dùng gửi khiếu nại/góp ý. Không có backend, nên "gửi" = kiểm tra dữ liệu
-→ sinh mã tiếp nhận → hiện màn hình cảm ơn. Không có gì được lưu.
+Trang gộp **ba việc** của người dân:
 
 ```
-┌─────────────┐   bấm Gửi   ┌──────────────┐   hợp lệ   ┌────────────┐
-│  FORM       │ ──────────▶ │  validate()  │ ─────────▶ │  DONE      │
-│  7 ô nhập   │             │  data/feedback│            │  mã KN-... │
-└─────────────┘             └──────┬───────┘            └────────────┘
-       ▲                           │ có lỗi
-       └───────────────────────────┘  hiện chữ đỏ dưới từng ô
+ ┌──────────────────────────────────────────────┐
+ │ ① Khiếu nại đơn (đã hoàn tất)                 │  → submitComplaint
+ │ ② Đánh giá vựa sau giao dịch                  │  → createHandoverReview
+ │ ③ Xem lại khiếu nại + đánh giá của mình        │  → fetchMyComplaints / fetchMyReviews
+ └──────────────────────────────────────────────┘
 ```
 
-## 1.2 State (dòng 20–28)
+## 1.1 Ba nhóm trạng thái tách bạch (dòng 96–127)
 
 ```tsx
-const user = useUser()
-const [cat, setCat] = useState<Category>("complaint")
-const [issue, setIssue] = useState("")
+const [cat, setCat] = useState<Category>(...)
+const [completedOrders, setCompletedOrders] = useState<SyncedHandoverOrder[]>([])
+const [myComplaints, setMyComplaints] = useState<ComplaintSummaryDto[]>([])
+const [myReviews, setMyReviews] = useState<TransactionReviewDto[]>([])
+const [loadingData, setLoadingData] = useState(false)
+const [loadErr, setLoadErr] = useState("")
+
+// khối khiếu nại
+const [complaintOrderId, setComplaintOrderId] = useState(initialOrderParam)
+const [complaintCategory, setComplaintCategory] = useState<ComplaintCategoryCode>("ScaleDiscrepancy")
 const [desc, setDesc] = useState("")
-const [contact, setContact] = useState("")
-const [photos, setPhotos] = useState<File[]>([])
-const [errs, setErrs] = useState<Errors>({})
-const [ref, setRef] = useState("")
+const [photos, setPhotos] = useState<PhotoPreview[]>([])
+const [complaintErr, setComplaintErr] = useState("")
+const [complaintOk, setComplaintOk] = useState("")
+const [complaintSubmitting, setComplaintSubmitting] = useState(false)
+
+// khối đánh giá
+const [reviewOrderId, setReviewOrderId] = useState(initialOrderParam)
+const [reviewStars, setReviewStars] = useState(0)
+const [reviewComment, setReviewComment] = useState("")
+const [reviewErr, setReviewErr] = useState("")
+const [reviewOk, setReviewOk] = useState("")
 ```
 
-Bảy state, mỗi state một việc. Vì sao không gộp thành một object `form`:
+Mỗi khối có **cặp `Err`/`Ok` riêng** và `Submitting` riêng. Không dùng một `err`
+chung vì hai form độc lập: gửi khiếu nại lỗi không được làm hiện lỗi ở form đánh giá.
 
-| Gộp object | Tách riêng (cách repo làm) |
-| --- | --- |
-| `setForm({...form, desc: v})` — phải spread mỗi lần | `setDesc(v)` — một dòng |
-| Dễ quên spread → mất field khác | Không thể quên |
-| Chỉ đáng khi 15+ field hoặc cần reset cả form | 5 field thì tách dễ đọc hơn |
+Tiền tố theo khối (`complaint*`, `review*`) là quy ước khi một trang có nhiều form —
+đọc tên biến là biết thuộc khối nào.
 
-`errs` là object riêng, không trộn vào dữ liệu nhập: lỗi là **kết quả kiểm tra**,
-không phải nội dung người dùng gõ.
-
-`ref` là mã tiếp nhận. Khi nó có giá trị, component `return` sớm màn hình khác
-(dòng 48) — không cần route mới, không cần modal.
-
-## 1.3 Đổi loại khiếu nại phải xoá lựa chọn cũ (dòng 31–36)
+## 1.2 `initialOrderParam` — deep-link từ trang khác
 
 ```tsx
-const pickCat = (c: Category) => {
-  if (c === cat) return
-  setCat(c)
-  setIssue("")   // id của 2 nhóm không trùng nhau, giữ lại sẽ gửi sai loại
-  setErrs((e) => ({ ...e, issue: undefined }))
-}
+const [complaintOrderId, setComplaintOrderId] = useState(initialOrderParam)
+const [reviewOrderId, setReviewOrderId] = useState(initialOrderParam)
 ```
 
-Đây là **phụ thuộc giữa hai ô**. `ISSUES.complaint` có `collect-missed`, còn
-`ISSUES.suggestion` không có. Nếu đổi sang "Góp ý" mà giữ `issue = "collect-missed"`,
-form gửi lên một cặp (category, issue) không tồn tại.
+`initialOrderParam` đọc từ query (`?order=BH-...`). Khi người dùng bấm "Khiếu nại"
+ngay trên một đơn ở trang giao dịch, URL mang theo mã đơn; trang Feedback điền sẵn
+ô chọn đơn. Cùng một giá trị khởi tạo cho cả hai form vì thường chỉ có một đơn liên
+quan.
 
-`setErrs((e) => ({ ...e, issue: undefined }))` — copy object lỗi cũ, chỉ xoá lỗi
-của ô vừa đổi. Không xoá hết lỗi của các ô khác (người dùng vẫn cần thấy).
-
-`if (c === cat) return` — bấm lại ô đang chọn không làm gì, tránh xoá `issue`
-một cách vô tình.
-
-## 1.4 Gửi form (dòng 38–46)
+## 1.3 Ảnh bằng chứng — chọn và xem trước
 
 ```tsx
-const send = (e: React.FormEvent) => {
-  e.preventDefault()
-  const found = validate({ category: cat, issue, desc, contact, photos })
-  setErrs(found)
-  if (Object.values(found).some(Boolean)) return
-  setRef(makeRef())
-}
+const [photos, setPhotos] = useState<PhotoPreview[]>([])
 ```
 
-- `e.preventDefault()` — chặn trình duyệt gửi form và tải lại trang. Không có
-  dòng này, cả app biến mất sau khi bấm Gửi.
-- `validate()` là **hàm thuần** trong `data/feedback.ts`: nhận dữ liệu, trả object
-  lỗi. Không đụng React, nên test được riêng.
-- `Object.values(found)` → mảng các thông báo lỗi (hoặc `undefined`).
-  `.some(Boolean)` → có ít nhất một giá trị truthy? Nếu có, dừng lại.
-- `setErrs(found)` chạy **trước** khi kiểm tra: người dùng thấy toàn bộ lỗi cùng
-  lúc, không phải sửa từng cái một.
+`PhotoPreview` giữ cả `File` (để upload) lẫn URL xem trước (`URL.createObjectURL`).
+Khi người dùng chọn ảnh:
 
-`<form onSubmit={send} noValidate>` (dòng 63):
+1. Tạo `PhotoPreview` với `URL.createObjectURL(file)` để hiện thumbnail ngay.
+2. Khi gửi: upload từng file qua `uploadComplaintEvidence` → nhận URL trên server
+   → `submitComplaint` kèm danh sách URL.
+3. ⚠️ Phải `URL.revokeObjectURL` khi xoá ảnh hoặc rời trang, nếu không rò bộ nhớ.
 
-`noValidate` tắt kiểm tra mặc định của trình duyệt (bong bóng "Please fill out this
-field"). Lý do: thông báo mặc định bằng tiếng Anh, không nhất quán giữa các
-trình duyệt, và không kiểm tra được logic như "email **hoặc** số điện thoại".
-Ta tự kiểm tra để kiểm soát hoàn toàn câu chữ.
+Đây là lý do tách "upload ảnh" thành API riêng rồi mới "gửi khiếu nại": ảnh nặng
+upload trước (có progress), form nhẹ gửi sau với URL.
 
-## 1.5 Radio "tự chế" nhưng vẫn đúng chuẩn (dòng 66–105)
+## 1.4 Validate ở ranh giới
 
-```tsx
-<label className={on ? "border-brand bg-brand/8" : "border-line ..."}>
-  <input type="radio" name="category" value={c.id}
-         checked={on} onChange={() => pickCat(c.id)} className="sr-only" />
-  <span>...</span>
-</label>
-```
+Trước khi gửi, kiểm:
 
-Kỹ thuật: **input thật bị ẩn bằng `sr-only`, label được vẽ đẹp**.
+- Đã chọn đơn chưa (`complaintOrderId`).
+- Mô tả tối thiểu N ký tự (`desc`).
+- Có ít nhất một ảnh (tuỳ loại khiếu nại).
 
-Vì sao không dùng `<div onClick>`:
+Backend kiểm lại toàn bộ. Client chỉ để phản hồi nhanh — nguyên tắc chung cả repo.
 
-| Input thật + label | Div giả |
-| --- | --- |
-| Tab tới được | Không |
-| Mũi tên trái/phải đổi lựa chọn | Phải tự viết |
-| Screen reader đọc "radio, 1 trên 2" | Không biết là gì |
-| Bấm vào chữ cũng chọn (vì nằm trong label) | Phải tự xử lý |
-
-`sr-only` = ẩn khỏi màn hình nhưng **vẫn còn** cho bàn phím và screen reader.
-Khác `display:none` (biến mất hoàn toàn, không tab được).
-
-`name="category"` giống nhau cho cả hai radio → trình duyệt hiểu chúng cùng một
-nhóm, chỉ chọn được một.
-
-## 1.6 Ba trạng thái của một ô nhập
-
-Ô mô tả (dòng 150–182) là ví dụ đầy đủ nhất:
-
-```tsx
-<textarea
-  value={desc}
-  onChange={(e) => setDesc(e.target.value.slice(0, DESC_MAX))}
-  aria-invalid={!!errs.desc}
-  aria-describedby="fb-desc-hint"
-  className={`input mt-2 ... ${errs.desc ? "border-warn" : ""}`}
-/>
-```
-
-1. **Giá trị** — controlled: `value` + `onChange`. React là nguồn sự thật.
-2. **Chặn cứng** — `.slice(0, DESC_MAX)`: không cho vượt 1000 ký tự ngay khi gõ,
-   thay vì báo lỗi sau. Người dùng không bao giờ mất chữ vì gõ quá.
-3. **Thông báo** — `aria-invalid` cho screen reader, `border-warn` cho mắt,
-   `aria-describedby` trỏ tới dòng giải thích.
-
-Dòng đếm ký tự:
-
-```tsx
-{desc.trim().length} / {DESC_MAX}
-{desc.trim().length < DESC_MIN && ` (tối thiểu ${DESC_MIN})`}
-```
-
-Đếm trên `trim()` để khoảng trắng thừa không được tính là nội dung.
-
-### Controlled vs uncontrolled trong cùng một form
-
-Ô "Họ tên" (dòng 198–203) lại **không** có `value`/`onChange`:
-
-```tsx
-<input id="fb-name" defaultValue={user} placeholder={user ? "" : "Không bắt buộc"} />
-```
-
-Đây là **uncontrolled**: trình duyệt tự giữ giá trị, React chỉ đặt giá trị đầu.
-Vì họ tên không tham gia validate và không cần đọc lúc gửi — dùng uncontrolled
-cho gọn. `defaultValue` (không phải `value`) là điểm khác biệt.
-
-⚠️ Nếu sau này cần gửi họ tên lên server, phải chuyển sang controlled hoặc đọc
-bằng `FormData`. Hiện tại nó chỉ để hiển thị.
-
-## 1.7 `Photos` — kiểm tra ảnh trước khi nhận (dòng 305–388)
-
-```tsx
-const add = (list: FileList | null) => {
-  if (!list) return
-  const next: File[] = []
-  let skipped = 0
-  for (const f of Array.from(list)) {
-    if (!f.type.startsWith("image/") || f.size > MAX_PHOTO_MB * 1024 * 1024) {
-      skipped++; continue
-    }
-    if (photos.length + next.length >= MAX_PHOTOS) { skipped++; continue }
-    next.push(f)
-  }
-  ...
-  setPhotos([...photos, ...next])
-  if (input.current) input.current.value = ""
-}
-```
-
-Bốn điểm đáng học:
-
-1. **Kiểm tra ở client ngay khi chọn**, không đợi bấm Gửi. Người dùng biết ngay
-   ảnh nào bị bỏ và vì sao.
-2. `f.type.startsWith("image/")` — kiểm tra MIME. Không đủ để bảo mật (MIME giả
-   được), nhưng đủ để chặn người dùng chọn nhầm file PDF.
-3. `photos.length + next.length >= MAX_PHOTOS` — đếm cả ảnh đã có **và** ảnh
-   đang thêm trong vòng lặp. Nếu chỉ đếm `photos.length`, chọn 10 ảnh một lần sẽ
-   vượt giới hạn.
-4. `input.current.value = ""` — **bắt buộc**. Nếu không xoá, chọn lại đúng file
-   vừa xoá sẽ không kích hoạt `onChange` (trình duyệt thấy giá trị không đổi).
-
-`skipped` gộp ba lý do vào một câu thông báo. Đánh đổi: người dùng không biết
-chính xác ảnh nào bị loại vì lý do gì. Với tối đa 4 ảnh, chấp nhận được.
-
-### `Thumb` — lại là objectURL trong effect (dòng 390–401)
-
-```tsx
-useEffect(() => {
-  const u = URL.createObjectURL(file)
-  setUrl(u)
-  return () => URL.revokeObjectURL(u)
-}, [file])
-```
-
-Giống hệt `Preview` của Scanner. Đây là pattern chuẩn của repo cho ảnh local:
-
-```
-File (từ input)  →  URL.createObjectURL  →  <img src="blob:...">
-                     ↑ trong useEffect
-                     ↓ cleanup revoke
-```
-
-Nếu tạo URL trong lúc render, mỗi lần render lại tạo thêm một URL mới → rò rỉ.
-
-## 1.8 Màn hình xác nhận (dòng 404–458)
-
-```tsx
-const [copied, setCopied] = useState(false)
-
-onClick={() => {
-  navigator.clipboard?.writeText(refCode)
-  setCopied(true)
-}}
-```
-
-`navigator.clipboard?.` — API này không có trên HTTP không bảo mật hoặc trình
-duyệt cũ. Dấu `?.` tránh crash; khi đó nút vẫn đổi chữ "Đã chép" nhưng thực ra
-chưa chép. Với demo thì chấp nhận; bản thật nên kiểm tra `await` và báo lỗi.
-
-Hai nút cuối:
-
-```tsx
-<a href="/" className="btn btn-primary h-12 px-6">Về trang chủ</a>
-<button onClick={() => location.reload()} className="btn btn-ghost h-12 px-6">
-  Gửi thêm nội dung
-</button>
-```
-
-🔍 **Phát hiện khi review:** `href="/"` là link HTML thường → trình duyệt **tải
-lại toàn bộ trang**, mất trạng thái SPA và chậm hơn. Trong dự án đã có
-`<Link to="/">` ở mọi nơi khác. Đây là chỗ duy nhất dùng `a href` cho điều hướng
-nội bộ (ngoài footer, nơi link chưa tồn tại).
-
-`location.reload()` cũng là cách thô: tải lại cả app chỉ để reset form. Cách gọn
-hơn là `setRef("")` + reset các state, hoặc `navigate(0)`.
-
----
-
-# PHẦN 2 — `pages/Rewards.tsx`
-
-## 2.1 Hai con số, một state (dòng 79–85)
-
-```tsx
-const { cur, next, pct, need } = tierProgress()
-const [spend, setSpend] = useState(SPEND_POINTS)
-const list = [...REWARDS].sort((a, b) => a.cost - b.cost)
-```
-
-`spend` là **bản sao có thể đổi** của `SPEND_POINTS`. Vì sao không dùng thẳng
-hằng số: điểm danh cộng thêm điểm, giao diện phải cập nhật ngay.
-
-`RANK_POINTS` thì **không** đổi trong trang này — đúng thiết kế hai loại điểm
-(đọc lại tài liệu 05). Điểm danh chỉ cộng vào điểm tiêu dùng.
-
-### `[...REWARDS].sort(...)` — copy trước khi sort
-
-```tsx
-const list = [...REWARDS].sort((a, b) => a.cost - b.cost)   // ✅
-const list = REWARDS.sort((a, b) => a.cost - b.cost)        // ❌
-```
-
-`Array.prototype.sort` **sửa mảng gốc tại chỗ** và trả về chính mảng đó. Nếu sort
-thẳng `REWARDS`, mảng import từ `data/` bị đảo thứ tự vĩnh viễn cho mọi component
-khác trong cùng phiên. `[...REWARDS]` tạo bản sao nông trước.
-
-Đây là lỗi rất dễ mắc vì câu lệnh vẫn "chạy đúng" ở trang này — chỉ hỏng ở trang
-khác dùng cùng dữ liệu.
-
-## 2.2 `tierProgress()` trả gì (dòng 80)
+## 1.5 Ba API liên quan (`reviewComplaintApi.ts`)
 
 ```ts
-{ cur: { min: 15000, name: "Rừng" },
-  next: { min: 30000, name: "Đại dương" },
-  pct: 56,
-  need: 6600 }
+export async function createHandoverReview(...)   // đánh giá sao + nhận xét
+export async function submitComplaint(...)         // gửi khiếu nại
+export async function uploadComplaintEvidence(...) // upload ảnh, trả URL
+export async function fetchMyComplaints(...)       // danh sách khiếu nại của tôi
+export async function fetchMyReviews(...)          // đánh giá của tôi
 ```
 
-Component chỉ việc bày ra. Toàn bộ phép tính nằm trong `data/rewards.ts` — đó là
-lý do có thể test riêng mà không cần render.
-
-Thanh tiến độ có ARIA đầy đủ (dòng 125–134):
-
-```tsx
-<div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
-     aria-label={`Tiến độ lên hạng ${next.name}`}>
-  <div style={{ width: `${pct}%` }} />
-</div>
-```
-
-`role="progressbar"` + `aria-valuenow` để screen reader đọc "56 phần trăm", thay
-vì chỉ thấy một div trống.
-
-## 2.3 Giải lớn — mỗi thẻ tự tính trạng thái (dòng 185–288)
-
-```tsx
-const short = Math.max(g.cost - spend, 0)
-const can = short === 0
-const pct = can ? 100 : Math.round((spend / g.cost) * 100)
-```
-
-```
-spend = 12.400, cost = 150.000
-short = 137.600   can = false   pct = 8%
-```
-
-`Math.max(..., 0)` chặn số âm: nếu có 200.000 điểm, `short` sẽ là -50.000 nếu
-không chặn → hiện "Cần thêm -50.000 điểm".
-
-`can ? 100 : ...` — khi đủ điểm, thanh luôn đầy, không hiện 133%.
-
-## 2.4 Nhãn tồn kho — nested ternary (dòng 309–316)
-
-```tsx
-const stock =
-  r.stock === null ? "Không giới hạn"
-  : soldOut ? "Hết hàng"
-  : r.stock <= LOW_STOCK ? `Chỉ còn ${r.stock}`
-  : `Còn ${r.stock}`
-```
-
-Bốn nhánh lồng nhau. Đọc được nhưng **không nên nhân rộng**: từ 4 nhánh trở lên
-nên tách hàm hoặc bảng tra. Ở đây chấp nhận vì chỉ dùng một lần và mỗi nhánh rất
-ngắn.
-
-`r.stock === null` = không giới hạn (voucher), khác `0` = hết hàng. Đây là lý do
-kiểu là `number | null` chứ không phải `number`.
-
-## 2.5 Nút "Đổi ngay" — phát hiện khi review (dòng 360–366)
-
-```tsx
-<button type="button" disabled={!can} className="btn btn-primary h-10 min-w-[104px]">
-  {soldOut ? "Hết hàng" : "Đổi ngay"}
-</button>
-```
-
-⚠️ **Nút không có `onClick`.** Khi đủ điểm, nút bấm được nhưng **không có gì xảy
-ra**. Đây là CTA chính của trang, nên đây là lỗi đáng chú ý hơn cả bug điểm danh
-ở tài liệu 05.
-
-Comment dòng 374–375 thừa nhận backend chưa có, nhưng ngay cả demo cũng nên có
-phản hồi: trừ `spend`, giảm `stock`, hiện thông báo. Nếu cố ý để trống, nên
-`disabled` luôn hoặc ghi rõ "demo".
-
-Ngoài ra `disabled={!can}` chỉ chặn khi thiếu điểm/hết hàng; còn khi đủ điểm thì
-nút trông "sẵn sàng" nhưng không hành động → người dùng bấm 3 lần rồi mất niềm tin.
-
-## 2.6 `Thumb` — ảnh hỏng vẫn có giao diện (dòng 55–77)
-
-```tsx
-const [broken, setBroken] = useState(false)
-...
-{broken ? <RewardIcon kind={reward.kind} /> : (
-  <img src={reward.img} onError={() => setBroken(true)}
-       width={800} height={600} loading="lazy" decoding="async" />
-)}
-```
-
-- `onError` → đổi sang icon. Không để ô trắng vỡ.
-- `width`/`height` + `aspect-[4/3]` → trình duyệt biết trước tỉ lệ, **không nhảy
-  layout** khi ảnh tải xong. Đây là chỉ số CLS trong Core Web Vitals.
-- `loading="lazy"` + `decoding="async"` → ảnh dưới màn hình không chặn render.
-
-## 2.7 Cấu trúc "một chiều" của trang
-
-```
-spend (state)
-   │
-   ├──▶ fmt(spend)                    số dư
-   ├──▶ CheckIn balance={spend}       hiện điểm, bấm → onEarn → setSpend(+n)
-   ├──▶ grand prize: short/can/pct    tính lại mỗi render
-   └──▶ reward list: enough/soldOut   tính lại mỗi render
-```
-
-Không có state trùng lặp. `short`, `can`, `pct`, `stock` đều là **giá trị dẫn
-xuất** — tính từ `spend` và dữ liệu tĩnh, không lưu riêng. Nếu lưu riêng, mỗi
-lần `spend` đổi phải nhớ cập nhật 4 chỗ → chắc chắn có lúc quên.
-
-🔍 Nguyên tắc: **không lưu cái có thể tính**. State chỉ giữ thứ không suy ra được.
+`fetchMyComplaints` / `fetchMyReviews` nạp khi `loadingData` = true; trang hiện
+skeleton trong lúc tải (dùng `CardListSkeleton` từ `components/Portal.tsx`).
 
 ---
 
-## 3. Tổng kết hai file
+# 2. `Rewards.tsx` (899 dòng) — ví điểm và đổi quà
 
-| Kỹ thuật | File | Ghi nhớ |
-| --- | --- | --- |
-| Validate ở ranh giới tin cậy | `feedback.ts` | không tin dữ liệu người dùng |
-| `noValidate` + tự báo lỗi | `Feedback` | kiểm soát câu chữ, đa ngôn ngữ |
-| Radio thật + label đẹp | `Feedback` | `sr-only`, không dùng div |
-| Reset input file | `Photos` | `input.value = ""` |
-| Copy mảng trước khi sort | `Rewards` | `sort` sửa mảng gốc |
-| Không lưu giá trị dẫn xuất | `Rewards` | `short`, `can`, `pct` tính mỗi render |
-| `onError` cho ảnh | `Thumb` | không để ô trắng |
+## 2.1 Trạng thái tách "khách" khỏi "đã đăng nhập"
 
-## 4. Tự kiểm tra
+```tsx
+const [spend, setSpend] = useState(() => (liveRewardsUser || isGuest ? 0 : getSpendPoints()))
+const [rankPoints, setRankPoints] = useState(() => (liveRewardsUser || isGuest ? 0 : RANK_POINTS))
+const [spentTotal, setSpentTotal] = useState(() => (liveRewardsUser || isGuest ? 0 : REDEEMED))
+const [gifts, setGifts] = useState<GiftItemDto[]>([])
+const [tree, setTree] = useState<VirtualTreeDto | null>(null)
+const [loading, setLoading] = useState(liveRewardsUser || isGuest)
+```
 
-1. Vì sao `pickCat` phải `setIssue("")`? → Hai nhóm có bộ issue khác nhau; giữ id cũ sẽ gửi cặp không tồn tại.
-2. `noValidate` để làm gì? → Tắt thông báo mặc định của trình duyệt để dùng validate riêng, câu chữ tiếng Việt và logic "email hoặc SĐT".
-3. Vì sao `[...REWARDS].sort()` chứ không `REWARDS.sort()`? → `sort` sửa mảng tại chỗ, sẽ đảo thứ tự dữ liệu gốc dùng chung.
-4. `short = Math.max(g.cost - spend, 0)` để làm gì? → Chặn số âm khi người dùng có nhiều điểm hơn giá món.
-5. Nút "Đổi ngay" hiện có làm gì không? → Không, thiếu `onClick`; đây là lỗi cần sửa nếu muốn demo đầy đủ.
+Ba biến điểm (`spend`, `rankPoints`, `spentTotal`) khởi tạo khác nhau tuỳ người dùng:
 
-**Tiếp:** `06c · Các trang nội dung` — Map, Partners, Blog, Guidance, Waste, Chat, JoinRecycler, Leaderboard.
+- **Đã đăng nhập thật** (`liveRewardsUser`): khởi tạo 0, rồi nạp từ API — tránh
+  "nháy" số giả trước khi có số thật (Flash of Mock Data).
+- **Chưa đăng nhập hoặc offline** (`isGuest`): dùng giá trị mẫu từ `data/rewards`
+  để trang không trống.
+
+Đây là ví dụ dùng `initApiState`-kiểu thủ công; chương `12` giải thích kỹ hơn.
+
+## 2.2 Nạp danh sách quà có lọc/phân trang
+
+```tsx
+const [giftSearch, setGiftSearch] = useState("")
+const [giftTypeFilter, setGiftTypeFilter] = useState("")
+const [giftSort, setGiftSort] = useState<"points_asc" | "points_desc" | "newest">("points_asc")
+const [giftPage, setGiftPage] = useState(1)
+```
+
+Bộ lọc + sắp xếp + phân trang **đẩy xuống backend** (`fetchAvailableGifts({ search, type, sort, page })`),
+không tải hết rồi lọc ở client. Lý do: danh sách quà có thể hàng trăm, tải hết
+rồi lọc tốn băng thông và bộ nhớ. `PaginationBar` (component dùng chung) hiển thị
+số trang.
+
+## 2.3 Đổi quà — nút "Đổi ngay" giờ có thật
+
+```tsx
+const [redeemingId, setRedeemingId] = useState<string | null>(null)
+const [addressPromptId, setAddressPromptId] = useState<string | null>(null)
+const [deliveryAddress, setDeliveryAddress] = useState("")
+const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null)
+```
+
+Luồng đổi quà:
+
+```
+Bấm "Đổi ngay"
+    │  (quà cần địa chỉ giao?)
+    ├─ có  → mở ô nhập địa chỉ (addressPromptId), chờ xác nhận
+    └─ không → redeemGift(giftId)
+    │
+    ▼
+POST /api/v1/gamification/redeem  (redeemGift)
+    │  backend trừ điểm, kiểm tồn kho, trả ví mới
+    ▼
+cập nhật spend, redemptions, notice "Đ thành công"
+```
+
+`redeemingId` chặn bấm đúp (chỉ một quà đang xử lý). `notice` dùng chung cho lỗi
+và thành công với `tone` — thay vì hai state `ok`/`err` riêng như ở Feedback, vì
+đây là **phản hồi sau hành động**, không phải lỗi validate form.
+
+## 2.4 Điểm danh (check-in)
+
+Trang có nút điểm danh hằng ngày (component `CheckIn`). `performDailyCheckin()`
+trả số điểm nhận được và trạng thái chuỗi. Sau khi điểm danh, cập nhật ví + chuỗi.
+Logic chuỗi 7 ngày ở backend; `data/checkin.ts` giữ bảng thưởng mặc định.
+
+## 2.5 Cây ảo
+
+```tsx
+const [tree, setTree] = useState<VirtualTreeDto | null>(null)
+```
+
+Cây có cấp độ, trạng thái "cần tưới", quả có thể thu hoạch. Các thao tác
+`careVirtualTree` (tưới), `upgradeVirtualTree` (nâng cấp), `harvestVirtualTree`
+(thu hoạch) đều gọi API và trả trạng thái cây mới. `components/VirtualTreeFab`
+là nút nổi hiện cây ở 4 trang công khai (chương `02`, `04`).
+
+## 2.6 `useEntitlements` — gói dịch vụ ảnh hưởng tới quà
+
+Danh sách quà có thể lọc theo gói (BASIC/PREMIUM/PRO) của người dùng. `useEntitlements`
+(trong `servicePackageApi.ts`) cho biết gói hiện tại, để trang chỉ hiện quà người
+dùng đủ điều kiện đổi. Chi tiết gói ở chương `08`.
+
+---
+
+## 3. Ba điều đáng học
+
+1. **Một trang nhiều form → tiền tố state theo khối** (`complaint*` / `review*`)
+   và cặp `Err`/`Ok` riêng, không trộn.
+2. **Lọc/phân trang đẩy xuống backend**, không tải hết rồi lọc ở client.
+3. **Khởi tạo state điểm theo loại người dùng**: 0 rồi nạp API (đã đăng nhập) vs
+   giá trị mẫu (khách/offline) — tránh nháy số giả.
+
+## Tự kiểm tra
+
+1. Vì sao `Feedback` có `complaintErr` và `reviewErr` riêng? → Hai form độc lập;
+   lỗi form này không được hiện ở form kia.
+2. Upload ảnh bằng chứng làm mấy bước? → Upload ảnh trước (`uploadComplaintEvidence`)
+   nhận URL, rồi `submitComplaint` kèm URL.
+3. Vì sao `spend` khởi tạo 0 khi đã đăng nhập? → Tránh nháy số giả; nạp số thật từ
+   API ngay sau đó.
+4. Lọc quà chạy ở đâu? → Ở backend (`fetchAvailableGifts` nhận search/type/sort/page),
+   không lọc client.
+5. `redeemingId` để làm gì? → Chặn bấm đúp khi đang xử lý một quà.
+
+**Tiếp:** [06c · Các trang công khai còn lại](06c-trang-cong-khai.md).

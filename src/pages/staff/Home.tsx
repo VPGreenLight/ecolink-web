@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { ArrowRight, Database, Gift, Leaf, Sparkles } from "lucide-react"
+import { ArrowRight, CheckCircle2, Clock, Database, Gift, Leaf, LogIn, LogOut, Sparkles } from "lucide-react"
 import { PageHead } from "@/components/Portal"
 import { ECO_FACTS, GIFTS, POSTS, STATS, DATASET, fmtInt } from "@/data/ops"
 import { initApiLoading, isSsrSmokeTest } from "@/lib/hydration"
@@ -10,6 +10,12 @@ import {
 } from "@/lib/aiCurationApi"
 import { fetchStaffBlogs } from "@/lib/blogApi"
 import { fetchStaffEcoFacts, fetchStaffGifts } from "@/lib/gamificationApi"
+import {
+  checkInStaff,
+  checkOutStaff,
+  getMyAttendance,
+  type StaffAttendanceSummaryDto,
+} from "@/lib/governanceApi"
 import { fetchStaffApplications } from "@/lib/recyclerWorkflowApi"
 import { fetchStaffComplaints } from "@/lib/reviewComplaintApi"
 import { getSession, hasLiveBackendAuth } from "@/lib/session"
@@ -57,6 +63,11 @@ export default function StaffHome() {
     labeled: liveAuth ? 0 : DATASET.labeled,
     total: liveAuth ? 0 : DATASET.total,
   })
+  const [attendance, setAttendance] = useState<StaffAttendanceSummaryDto | null>(null)
+  const [shiftNote, setShiftNote] = useState("")
+  const [attendanceBusy, setAttendanceBusy] = useState(false)
+  const [attendanceFlash, setAttendanceFlash] = useState("")
+  const [attendanceErr, setAttendanceErr] = useState("")
   const [loadErr, setLoadErr] = useState("")
 
   useEffect(() => {
@@ -69,6 +80,20 @@ export default function StaffHome() {
     }
 
     const jobs: Promise<unknown>[] = []
+
+    if (session?.role === "staff" || session?.role === "admin") {
+      jobs.push(
+        getMyAttendance()
+          .then((res) => {
+            if (active && res.success && res.data) {
+              setAttendance(res.data)
+            }
+          })
+          .catch(() => {
+            // Bỏ qua nếu tài khoản là Admin không có StaffProfile hoặc dịch vụ tạm ẩn
+          }),
+      )
+    }
 
     if (can("REVIEW_AI")) {
       jobs.push(
@@ -222,6 +247,40 @@ export default function StaffHome() {
     }
   }, [activeFactsCount, activeGiftsCount, datasetStats.labeled, datasetStats.total, outOfStockCount, publishedBlogCount, queue])
 
+  const handleStaffCheckIn = async () => {
+    if (attendanceBusy) return
+    setAttendanceBusy(true)
+    setAttendanceErr("")
+    setAttendanceFlash("")
+    try {
+      const res = await checkInStaff(shiftNote)
+      if (res.data) setAttendance(res.data)
+      setShiftNote("")
+      setAttendanceFlash(res.message || "Đã check-in vào ca trực hôm nay.")
+    } catch (err) {
+      setAttendanceErr(err instanceof Error ? err.message : "Không thể check-in ca trực.")
+    } finally {
+      setAttendanceBusy(false)
+    }
+  }
+
+  const handleStaffCheckOut = async () => {
+    if (attendanceBusy) return
+    setAttendanceBusy(true)
+    setAttendanceErr("")
+    setAttendanceFlash("")
+    try {
+      const res = await checkOutStaff(shiftNote)
+      if (res.data) setAttendance(res.data)
+      setShiftNote("")
+      setAttendanceFlash(res.message || "Đã check-out và bàn giao ca thành công.")
+    } catch (err) {
+      setAttendanceErr(err instanceof Error ? err.message : "Không thể check-out bàn giao ca.")
+    } finally {
+      setAttendanceBusy(false)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <PageHead
@@ -229,6 +288,103 @@ export default function StaffHome() {
         title="Việc đang chờ bạn xử lý"
         body="Theo dõi hàng đợi xử lý, chất lượng tập dữ liệu AI, kho quà và nội dung cộng đồng. Xong hết việc tồn đọng thì báo Admin."
       />
+
+      {liveAuth && session?.role === "staff" && attendance && (
+        <section className="rounded-3xl border border-brand/25 bg-surface-2/60 p-1.5">
+          <div className="flex flex-col gap-4 rounded-2xl border border-line-soft bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand/10 px-2.5 py-0.5 text-xs font-semibold text-brand-deep">
+                    <Clock className="size-3.5" aria-hidden="true" />
+                    Chấm công &amp; Bàn giao ca trực (S-11)
+                  </span>
+                  {attendance.checkedOutToday ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                      Đã hoàn thành ca hôm nay
+                    </span>
+                  ) : attendance.checkedInToday ? (
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                      Đang trong ca trực
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-semibold text-muted">
+                      Chưa check-in hôm nay
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-xs leading-5 text-muted">
+                  Chuỗi chuyên cần: <strong className="text-ink">{attendance.currentStreak} ngày</strong>
+                  {" · "}Tháng này: <strong className="text-ink">{attendance.totalShiftsMonth} ca</strong>
+                  {" · "}Tác vụ đã xử lý: <strong className="text-ink">{attendance.totalTasksHandled}</strong>
+                  {" · "}Điểm công việc: <strong className="text-brand-deep">{attendance.totalWorkPointsMonth}</strong>
+                </p>
+                {attendance.todayRecord && (
+                  <p className="mt-1 text-xs tabular-nums text-body">
+                    Vào ca: <strong>{new Date(attendance.todayRecord.checkInAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</strong>
+                    {attendance.todayRecord.checkOutAt && (
+                      <>
+                        {" · "}Ra ca: <strong>{new Date(attendance.todayRecord.checkOutAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</strong>
+                        {" · "}Thời lượng: <strong>{attendance.todayRecord.workedMinutes} phút</strong>
+                      </>
+                    )}
+                  </p>
+                )}
+              </div>
+
+              {!attendance.checkedOutToday && (
+                <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:max-w-md">
+                  <input
+                    type="text"
+                    value={shiftNote}
+                    onChange={(e) => setShiftNote(e.target.value)}
+                    maxLength={250}
+                    placeholder={
+                      attendance.checkedInToday
+                        ? "Ghi chú bàn giao ca trước khi check-out..."
+                        : "Ghi chú đầu ca (tuỳ chọn)..."
+                    }
+                    className="input min-h-10 min-w-[200px] flex-1 text-sm"
+                  />
+                  {!attendance.checkedInToday ? (
+                    <button
+                      type="button"
+                      disabled={attendanceBusy}
+                      onClick={() => void handleStaffCheckIn()}
+                      className="btn-primary inline-flex min-h-10 items-center gap-1.5 px-4 text-sm font-semibold"
+                    >
+                      <LogIn className="size-4" aria-hidden="true" />
+                      {attendanceBusy ? "Đang xử lý..." : "Check-in vào ca"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={attendanceBusy}
+                      onClick={() => void handleStaffCheckOut()}
+                      className="btn-outline inline-flex min-h-10 items-center gap-1.5 border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      <LogOut className="size-4" aria-hidden="true" />
+                      {attendanceBusy ? "Đang xử lý..." : "Check-out bàn giao"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {attendanceErr && (
+              <p role="alert" className="text-xs font-medium text-warn">
+                {attendanceErr}
+              </p>
+            )}
+            {attendanceFlash && (
+              <p role="status" className="text-xs font-medium text-brand-deep">
+                {attendanceFlash}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       {loadErr && (
         <p

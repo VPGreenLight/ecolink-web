@@ -34,5 +34,5 @@ export const FOOTER_COLUMNS = [
 export const SUPPORT = {
   title: "TRUNG TÂM HỖ TRỢ",
   note: "Đường dây nóng điều phối thu gom và xử lý sự cố chất thải địa phương.",
-  links: ["1900 8828 (8:00 - 18:00)", "hotro@ecolink.vn"],
+  links: ["0862502458 (8:00 - 18:00)", "giangnd.dev@gmail.com"],
 } as const

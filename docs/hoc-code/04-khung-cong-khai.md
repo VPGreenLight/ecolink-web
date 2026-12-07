@@ -1,16 +1,24 @@
 # 04 · Khung giao diện công khai
 
-Ba file tạo nên phần "khung" mà người dùng thấy trên mọi trang công khai:
+Bốn file tạo nên phần "khung" mà người dùng thấy trên mọi trang công khai:
 
 | File | Dòng | Vai trò |
 | --- | --- | --- |
-| `components/Navbar.tsx` | 298 | thanh trên cùng: logo, menu, avatar, dropdown tài khoản |
-| `components/MobileNav.tsx` | 26 | tab bar nổi ở đáy, chỉ hiện dưới `lg` |
+| `components/Navbar.tsx` | 748 | thanh trên cùng: logo, menu, avatar, chuông thông báo, dropdown tài khoản |
+| `components/MobileNav.tsx` | 65 | tab bar nổi ở đáy, chỉ hiện dưới `lg`; chấm đỏ khi có bài blog chưa nhận thưởng |
 | `components/Footer.tsx` | 81 | chân trang: 4 cột link + bản quyền |
+| `components/Layout.tsx` | 36 | bọc ba thứ trên + `<Outlet/>` + `VirtualTreeFab` (xem chương `02`) |
 
-Cả ba đều **không nhận props**. Chúng tự đọc `data/nav.ts` và `lib/session.ts`.
-Đây là quyết định có chủ ý: khung là thứ duy nhất, không cần cấu hình lại ở từng
-trang.
+Cả Navbar/MobileNav/Footer đều **không nhận props**. Chúng tự đọc `data/nav.ts`,
+`lib/session.ts` và `lib/notificationsApi.ts`. Đây là quyết định có chủ ý: khung
+là thứ duy nhất, không cần cấu hình lại ở từng trang.
+
+> **Chữ và nút của Navbar đã đổi so với bản 10/2026:**
+> - CTA "Tìm người thu gom" nay là nút **"Đăng nhập"** (mở popup, không chuyển trang).
+> - Thêm **chuông thông báo** (số chưa đọc, đẩy realtime qua `/hubs/notifications`).
+> - Thêm nút **Chatbox thương lượng** cho user/recycler, có chấm báo bài blog chưa
+>   nhận thưởng.
+> - Menu chính 5 mục lấy từ `NAV_LINKS`; mục "Khiếu nại" đã chuyển xuống Footer.
 
 ---
 
@@ -537,60 +545,51 @@ với `{ isActive }` để bạn quyết định class.
 
 ---
 
-# PHẦN 2 — `MobileNav.tsx` (26 dòng)
+# PHẦN 2 — `MobileNav.tsx` (65 dòng)
+
+> ⚠️ Bản 10/2026 dạy `MOBILE_LINKS` riêng + 4 cột. Giờ `MobileNav` dùng **chung
+> `NAV_LINKS`** với Navbar (5 mục), thêm **icon** (lucide) và **chấm đỏ** khi có bài
+> blog chưa nhận thưởng. `MOBILE_LINKS` không còn tồn tại.
 
 ```tsx
+import { BookOpen, Gift, Home, MapPin, ScanLine, type LucideIcon } from "lucide-react"
 import { NavLink } from "react-router-dom"
-import { MOBILE_LINKS } from "@/data/nav"
+import { NAV_LINKS } from "@/data/nav"
+import { useHasUnclaimedBlogReward } from "@/lib/blogApi"
+
+const TAB_ICON: Record<(typeof NAV_LINKS)[number]["to"], LucideIcon> = {
+  "/": Home, "/scanner": ScanLine, "/map": MapPin, "/rewards": Gift, "/blog": BookOpen,
+}
 
 export default function MobileNav() {
+  const hasUnreadBlog = useHasUnclaimedBlogReward()
   return (
-    <nav
-      aria-label="Điều hướng chính"
-      className="fixed right-3 bottom-3 left-3 z-50 grid grid-cols-4 overflow-hidden rounded-[14px] border border-line/80 bg-white/94 shadow-... backdrop-blur-xl lg:hidden"
-    >
+    <nav aria-label="Điều hướng chính (di động)"
+      className="fixed right-2 bottom-2.5 left-2 z-40 grid grid-cols-5 ... lg:hidden">
+      {NAV_LINKS.map((link) => {
+        const Icon = TAB_ICON[link.to]
+        const showBlogDot = link.to === "/blog" && hasUnreadBlog
+        /* NavLink: icon + chữ, chấm đỏ nếu có thưởng chưa nhận */
+      })}
+    </nav>
+  )
+}
 ```
 
-| Class | Nghĩa |
-| --- | --- |
-| `fixed right-3 bottom-3 left-3` | dính đáy, cách 3 cạnh 12px → thành "viên thuốc" nổi |
-| `z-50` | ngang cấp Navbar, luôn nổi trên nội dung |
-| `grid grid-cols-4` | chia đúng 4 cột bằng nhau |
-| `overflow-hidden` | bo góc cắt luôn phần con tràn ra |
-| `rounded-[14px]` | bo 14px (giá trị lẻ, không có trong thang mặc định) |
-| `bg-white/94` | trắng 94%, hơi trong |
-| `backdrop-blur-xl` | nhoè nền phía sau |
-| `lg:hidden` | từ 1024px trở lên thì **biến mất** |
+Ba điểm đáng học:
 
-```tsx
-      {MOBILE_LINKS.map((link) => (
-        <NavLink
-          key={link.to}
-          to={link.to}
-          end={link.to === "/"}
-          className={({ isActive }) =>
-            `grid min-h-12 place-items-center border-0 border-r border-line/60 px-1 text-xs font-semibold last:border-r-0 ${
-              isActive ? "bg-surface-2 text-brand-deep" : "text-body"
-            }`
-          }
-        >
-          {link.label}
-        </NavLink>
-      ))}
-```
+- **`Record<(typeof NAV_LINKS)[number]["to"], LucideIcon>`** — bảng icon có khoá đúng
+  bằng mọi `to` trong `NAV_LINKS`. Thêm mục menu mà quên thêm icon → TypeScript báo
+  đỏ, không để lại tab trống icon.
+- **Dùng chung `NAV_LINKS` với Navbar** — một nguồn cho cả hai (trước đây tách
+  `MOBILE_LINKS` thì hai nơi dễ lệch). Bù lại, chữ phải có `mobileLabel` ngắn
+  (`"AI phân loại"` thay `"AI phân loại rác"`) để vừa 5 tab trên màn 320px.
+- **`useHasUnclaimedBlogReward()`** — chấm đỏ báo có bài blog chưa nhận thưởng đọc,
+  cập nhật từ `blogApi`. Đây là tín hiệu "việc cần làm", không chỉ trang trí.
 
-- `min-h-12` = cao tối thiểu 48px. **48px là ngưỡng chạm tối thiểu** theo
-  WCAG/Apple HIG; nhỏ hơn thì ngón tay bấm dễ trượt.
-- `border-r` + `last:border-r-0` — kẻ vách giữa các tab, trừ tab cuối.
-- Chỉ đổi **màu nền + màu chữ** khi active, không đổi kích thước → không bị
-  nhảy layout khi chuyển tab.
-- `text-xs` (12px) vì 4 tab trên màn 320px rất chật; chữ phải ngắn ("Thu gom",
-  không phải "Điểm thu gom").
-
-Vì sao chỉ 4 mục (`data/nav.ts` dòng 10–20): 5 tab trên 320px sẽ chật, và Blog
-là nội dung đọc thêm, không phải chức năng chính. "Đổi thưởng" được giữ vì nó
-đóng vòng lặp giao rác → tích điểm → tiêu điểm; thiếu nó người dùng mobile
-không có đường tiêu điểm.
+`grid grid-cols-5` (5 mục), `min-h-[54px]` giữ ngưỡng chạm; `lg:hidden` vì menu ngang
+Navbar chỉ hiện từ `lg`. `text-[10px] min-[412px]:text-[11px]` tăng nhẹ chữ trên máy
+rộng hơn 412px để vẫn đọc được 5 tab.
 
 ---
 
@@ -678,7 +677,7 @@ xếp ngang khi đủ chỗ**.
 | `useRef` + click ngoài | `AccountMenu` | modal, dropdown, tooltip |
 | cleanup trong `useEffect` | gỡ listener | mọi listener/timer |
 | `NavLink` + `end` | menu | mọi menu điều hướng |
-| data-driven component | `FooterList`, `ExploreList` | bảng, danh sách lặp |
+| data-driven component | `FooterList`, `ExploreList`, `TAB_ICON` | bảng, danh sách lặp |
 | responsive mobile-first | `hidden lg:flex` | mọi bố cục |
 | a11y cơ bản | `aria-*`, `alt`, `min-h-12` | mọi component tương tác |
 | hằng số class | `HEADING`, `LINK` | style lặp lại |
@@ -692,5 +691,6 @@ xếp ngang khi đủ chỗ**.
 3. Nếu bỏ hàm `return () => removeEventListener` thì sao? → Mỗi lần mở dropdown gắn thêm listener, không bao giờ gỡ → chạy trùng, rò rỉ bộ nhớ.
 4. Vì sao MobileNav có `lg:hidden` mà không phải `md:hidden`? → Vì menu ngang của Navbar chỉ hiện từ `lg`; ẩn tab bar sớm hơn sẽ không còn cách điều hướng nào.
 5. Vì sao footer cho phép item là chuỗi? → Vì nhiều link chưa có trang; hiển thị chữ thay vì tạo link giả dẫn về trang chủ.
+6. MobileNav dùng `NAV_LINKS` hay `MOBILE_LINKS`? → `NAV_LINKS` (chung với Navbar); `MOBILE_LINKS` đã bỏ.
 
-**Tiếp:** `05 · Lớp dữ liệu` — 13 file trong `src/data/`.
+**Tiếp:** [05 · Lớp dữ liệu](05-du-lieu.md) — 12 file trong `src/data/`, phân biệt danh mục tĩnh và dữ liệu dự phòng.

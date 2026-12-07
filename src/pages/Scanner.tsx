@@ -27,10 +27,176 @@ import {
   type WasteSortingGuideDto,
 } from "@/lib/wasteScanApi"
 import { fetchMyAiFeedback, type MyAiFeedbackReportDto } from "@/lib/aiCurationApi"
+import { fetchAdRewardStatus } from "@/lib/gamificationApi"
 import { isSsrSmokeTest } from "@/lib/hydration"
 import { openAuthPopup } from "@/lib/popupAuth"
 import { getAccessToken, hasLiveBackendAuth, useSession } from "@/lib/session"
 import { isDiscoverableCategory } from "@/lib/recyclerDiscoveryApi"
+
+const FREE_DAILY_AI_SCANS = 3
+const AD_UNLOCK_DURATION_SEC = 5
+const MAX_SCAN_IMAGE_BYTES = 10 * 1024 * 1024
+const SCANNER_QUOTA_STORAGE_KEY = "ecolink.scanner-daily-quota.v1"
+
+interface ScannerSponsorCampaign {
+  id: string
+  categoryCodes: readonly string[]
+  sponsor: string
+  badge: string
+  title: string
+  tagline: string
+  tips: readonly { label: string; headline: string; detail: string }[]
+}
+
+const SCANNER_SPONSOR_CAMPAIGNS: readonly ScannerSponsorCampaign[] = [
+  {
+    id: "duytan-plastic-scanner",
+    categoryCodes: ["plastic"],
+    sponsor: "Duy Tân Recycling",
+    badge: "Đối tác Tái chế Nhựa",
+    title: "Thu hồi chai nhựa rPET sạch — Tăng giá trị thu mua tại vựa",
+    tagline: "Đổ hết nước thừa, tháo màng co và bóp dẹt chai nhựa trước khi gửi vựa thu gom.",
+    tips: [
+      {
+        label: "Bước 1 / 3",
+        headline: "Tráng sạch & tháo nhãn màng co quanh thân chai",
+        detail: "Chai nhựa sạch không dính dầu mỡ giúp vựa phân loại nhanh và định giá cao hơn.",
+      },
+      {
+        label: "Bước 2 / 3",
+        headline: "Vặn chặt nắp và bóp dẹt theo chiều dọc",
+        detail: "Giảm tới 70% thể tích lưu trữ trong túi rác tái chế tại nhà.",
+      },
+      {
+        label: "Bước 3 / 3",
+        headline: "Gửi vựa thu gom tái sinh thành hạt nhựa rPET chuẩn thực phẩm",
+        detail: "Mỗi kg nhựa thu hồi đúng chuẩn góp phần giảm đáng kể rác thải đại dương.",
+      },
+    ],
+  },
+  {
+    id: "provn-paper-scanner",
+    categoryCodes: ["paper", "cardboard"],
+    sponsor: "Liên minh Tái chế Bao bì Việt Nam",
+    badge: "Chiến dịch Giấy & Carton",
+    title: "Tách phẳng hộp giấy & bìa carton — Giữ khô ráo để bán giá cao",
+    tagline: "Gỡ băng keo nhựa, gấp phẳng thùng carton và giữ khô để giữ nguyên chất lượng sợi giấy.",
+    tips: [
+      {
+        label: "Bước 1 / 3",
+        headline: "Gỡ bỏ băng keo nhựa và ghim kim loại trên thùng carton",
+        detail: "Giấy không lẫn tạp chất nhựa giúp nhà máy tái chế xử lý trực tiếp dễ dàng hơn.",
+      },
+      {
+        label: "Bước 2 / 3",
+        headline: "Gấp phẳng & buộc thành từng xấp gọn gàng",
+        detail: "Đảm bảo giữ ở nơi khô ráo, tránh dính dầu mỡ thức ăn hoặc nước mưa.",
+      },
+      {
+        label: "Bước 3 / 3",
+        headline: "Tái chế thành giấy kraft và bao bì thân thiện môi trường",
+        detail: "1 tấn giấy tái chế giúp bảo vệ khoảng 17 cây xanh trưởng thành.",
+      },
+    ],
+  },
+  {
+    id: "ecogreen-metal-scanner",
+    categoryCodes: ["metal", "glass"],
+    sponsor: "Chuỗi Vựa Xanh EcoGreen",
+    badge: "Đối tác Kim loại & Thủy tinh",
+    title: "Thu gom lon nhôm & chai thủy tinh an toàn, minh bạch đơn giá",
+    tagline: "Rửa sạch bên trong, tách riêng lon nhôm/sắt và bọc kỹ thủy tinh sứt mẻ trước khi giao.",
+    tips: [
+      {
+        label: "Bước 1 / 3",
+        headline: "Đổ cạn nước ngọt/bia và tráng sơ lon kim loại",
+        detail: "Tránh thu hút kiến, côn trùng khi gom tích lũy tại nhà trong nhiều ngày.",
+      },
+      {
+        label: "Bước 2 / 3",
+        headline: "Phân riêng nhôm (nhẹ, không hút nam châm) và sắt thép",
+        detail: "Nhôm có đơn giá thu mua cao hơn nhiều so với sắt vụn thông thường.",
+      },
+      {
+        label: "Bước 3 / 3",
+        headline: "Bọc giấy dày quanh chai thủy tinh vỡ để bảo vệ người thu gom",
+        detail: "Đảm bảo an toàn lao động suốt chuỗi vận chuyển về cơ sở tái chế.",
+      },
+    ],
+  },
+  {
+    id: "ecolink-source-sorting",
+    categoryCodes: ["biological", "organic", "trash", "battery", "clothes", "shoes"],
+    sponsor: "Quỹ Hành động Xanh EcoLink",
+    badge: "Chiến dịch Phân loại Tại nguồn",
+    title: "Phân loại đúng ngay tại nhà — Bảo vệ an toàn cho cộng đồng thu gom",
+    tagline: "Tách riêng rác hữu cơ, rác sinh hoạt và rác nguy hại như pin để xử lý đúng quy chuẩn.",
+    tips: [
+      {
+        label: "Bước 1 / 3",
+        headline: "Không bỏ lẫn pin cũ, bóng đèn vào túi rác tái chế",
+        detail: "Pin chứa kim loại nặng cần gom vào hộp kín tại điểm thu hồi chuyên dụng.",
+      },
+      {
+        label: "Bước 2 / 3",
+        headline: "Tách rác hữu cơ dễ phân hủy riêng khỏi nhựa và giấy",
+        detail: "Giữ cho nhựa, giấy và carton luôn khô sạch, đủ điều kiện tái chế 100%.",
+      },
+      {
+        label: "Bước 3 / 3",
+        headline: "Mỗi lần phân loại đúng góp phần tăng tỷ lệ tái chế đô thị",
+        detail: "Kết hợp tra cứu vựa thu mua gần nhất ngay trên bản đồ EcoLink.",
+      },
+    ],
+  },
+] as const
+
+function vietnamDateKey(): string {
+  const now = new Date(Date.now() + 7 * 3600 * 1000)
+  return now.toISOString().slice(0, 10)
+}
+
+function readDailyScanCount(userKey: string): number {
+  if (typeof localStorage === "undefined" || isSsrSmokeTest()) return 0
+  try {
+    const raw = localStorage.getItem(SCANNER_QUOTA_STORAGE_KEY)
+    if (!raw) return 0
+    const parsed = JSON.parse(raw) as { date?: string; counts?: Record<string, number> }
+    if (parsed.date !== vietnamDateKey()) return 0
+    const count = parsed.counts?.[userKey]
+    return typeof count === "number" && Number.isFinite(count) ? Math.max(0, count) : 0
+  } catch {
+    return 0
+  }
+}
+
+function writeDailyScanCount(userKey: string, count: number): void {
+  if (typeof localStorage === "undefined" || isSsrSmokeTest()) return
+  try {
+    const today = vietnamDateKey()
+    let counts: Record<string, number> = {}
+    const raw = localStorage.getItem(SCANNER_QUOTA_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { date?: string; counts?: Record<string, number> }
+      if (parsed.date === today && parsed.counts && typeof parsed.counts === "object") {
+        counts = { ...parsed.counts }
+      }
+    }
+    counts[userKey] = Math.max(0, count)
+    localStorage.setItem(SCANNER_QUOTA_STORAGE_KEY, JSON.stringify({ date: today, counts }))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function pickSponsorCampaign(categoryCode?: string, rotationSeed = 0): ScannerSponsorCampaign {
+  const code = categoryCode?.trim().toLowerCase()
+  if (code) {
+    const matched = SCANNER_SPONSOR_CAMPAIGNS.find((c) => c.categoryCodes.includes(code))
+    if (matched) return matched
+  }
+  return SCANNER_SPONSOR_CAMPAIGNS[Math.abs(rotationSeed) % SCANNER_SPONSOR_CAMPAIGNS.length]
+}
 
 /** Trang này giữ bố cục gọn 2 cột (6/6) vừa màn hình 1440x900 và kết nối trực tiếp
  *  với API phân loại rác đa vật thể `/api/v1/waste-scan/classify` + Rule Engine. */
@@ -310,8 +476,12 @@ function resolveSelectedViewModel(
   const chosen = base.objects[selectedIndex] ?? base.objects[0]
   if (!chosen) return base
 
-  // Vật thể #1 mặc định giữ nguyên bản đồ hiển thị gốc
-  if (selectedIndex === 0) {
+  // Vật thể #1 mặc định giữ nguyên bản đồ hiển thị gốc khi trùng loại rác chính
+  if (
+    selectedIndex === 0 &&
+    chosen.categoryCode === base.categoryCode &&
+    chosen.isOod === base.isOod
+  ) {
     return {
       ...base,
       activeRank: chosen.id,
@@ -387,18 +557,35 @@ function buildOfflineDemoViewModel(): ViewModelResult {
 export default function Scanner() {
   const session = useSession()
   const isGuest = !session && !isSsrSmokeTest()
+  const quotaUserKey = session?.email?.trim().toLowerCase() || "anonymous"
+  const upgradePath = session?.role === "recycler" ? "/recycler/packages" : "/user/subscription"
+  const canQueryEntitlement =
+    !isSsrSmokeTest() &&
+    hasLiveBackendAuth() &&
+    (session?.role === "user" || session?.role === "recycler")
+
   const [phase, setPhase] = useState<Phase>("idle")
   const [file, setFile] = useState<File | null>(null)
   const [useSample, setUseSample] = useState(false)
   const [camera, setCamera] = useState(false)
 
   const [apiOnline, setApiOnline] = useState<boolean | null>(null)
+  const [isAdFree, setIsAdFree] = useState<boolean>(() => Boolean(session?.isAdFree))
+  const [currentTier, setCurrentTier] = useState<string>(() => session?.currentTier ?? "Basic")
+  const [scansToday, setScansToday] = useState<number>(() => readDailyScanCount(quotaUserKey))
+
+  const [adGateCampaign, setAdGateCampaign] = useState<ScannerSponsorCampaign | null>(null)
+  const [adGateElapsedSec, setAdGateElapsedSec] = useState<number>(0)
+  const [pendingScanTarget, setPendingScanTarget] = useState<{ explicitFile?: File } | null>(null)
+  const [sponsorGuideModal, setSponsorGuideModal] = useState<ScannerSponsorCampaign | null>(null)
 
   const [scanResult, setScanResult] = useState<ViewModelResult | null>(null)
   const [selectedObjectIndex, setSelectedObjectIndex] = useState<number>(0)
   const [showBoxes, setShowBoxes] = useState<boolean>(true)
   const [myFeedbacks, setMyFeedbacks] = useState<MyAiFeedbackReportDto[]>([])
   const [myScanHistory, setMyScanHistory] = useState<MyWasteScanHistoryItemDto[]>([])
+  const [totalScanHistoryCount, setTotalScanHistoryCount] = useState<number>(0)
+  const [totalFeedbackCount, setTotalFeedbackCount] = useState<number>(0)
   const [hasSession, setHasSession] = useState<boolean>(false)
   const [showMyHistory, setShowMyHistory] = useState<boolean>(false)
   const [scanError, setScanError] = useState<{
@@ -409,6 +596,38 @@ export default function Scanner() {
 
   const abortRef = useRef<AbortController | null>(null)
 
+  useEffect(() => {
+    setIsAdFree(Boolean(session?.isAdFree))
+    setCurrentTier(session?.currentTier ?? "Basic")
+    setScansToday(readDailyScanCount(quotaUserKey))
+  }, [quotaUserKey, session?.currentTier, session?.isAdFree])
+
+  useEffect(() => {
+    if (!canQueryEntitlement) return
+    let active = true
+    fetchAdRewardStatus()
+      .then((res) => {
+        if (!active || !res.data) return
+        setIsAdFree(Boolean(res.data.isAdFree))
+        if (res.data.currentTier) setCurrentTier(res.data.currentTier)
+      })
+      .catch(() => {
+        // Giữ nguyên giá trị session hiện tại nếu backend tạm thời không phản hồi
+      })
+    return () => {
+      active = false
+    }
+  }, [canQueryEntitlement])
+
+  useEffect(() => {
+    if (!adGateCampaign) return
+    if (adGateElapsedSec >= AD_UNLOCK_DURATION_SEC) return
+    const timer = window.setInterval(() => {
+      setAdGateElapsedSec((prev) => Math.min(AD_UNLOCK_DURATION_SEC, prev + 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [adGateCampaign, adGateElapsedSec])
+
   const refreshMyFeedbacks = () => {
     const loggedIn = Boolean(getAccessToken()) || hasLiveBackendAuth()
     setHasSession(loggedIn)
@@ -417,6 +636,9 @@ export default function Scanner() {
       .then((res) => {
         if (res.success && Array.isArray(res.data?.items)) {
           setMyFeedbacks(res.data.items)
+          setTotalFeedbackCount(
+            typeof res.data.totalRecords === "number" ? res.data.totalRecords : res.data.items.length,
+          )
         }
       })
       .catch(() => {
@@ -426,6 +648,9 @@ export default function Scanner() {
       .then((res) => {
         if (res.success && Array.isArray(res.data?.items)) {
           setMyScanHistory(res.data.items)
+          setTotalScanHistoryCount(
+            typeof res.data.totalRecords === "number" ? res.data.totalRecords : res.data.items.length,
+          )
         }
       })
       .catch(() => {
@@ -462,6 +687,20 @@ export default function Scanner() {
       return
     }
     abortRef.current?.abort()
+    if (f && f.size > MAX_SCAN_IMAGE_BYTES) {
+      setFile(null)
+      setUseSample(false)
+      setScanResult(null)
+      setSelectedObjectIndex(0)
+      setShowBoxes(true)
+      setPhase("idle")
+      setScanError({
+        message: "Kích thước ảnh tải lên vượt quá giới hạn tối đa 10 MB. Vui lòng chọn ảnh có dung lượng nhỏ hơn 10 MB.",
+        code: "MSG-CLS-04",
+        canPreviewOffline: false,
+      })
+      return
+    }
     setFile(f)
     setUseSample(false)
     setScanError(null)
@@ -493,30 +732,7 @@ export default function Scanner() {
     setPhase("idle")
   }
 
-  const runScan = async (explicitFile?: File) => {
-    const hasInput = Boolean(explicitFile || file || useSample)
-    if (!hasInput) return
-
-    if (isGuest) {
-      if (!useSample || explicitFile || file) {
-        openAuthPopup("login")
-        return
-      }
-      // Khách được phép quét thử ảnh mẫu demo bằng mô phỏng nội bộ không tiêu tốn tài nguyên AI Backend
-      setScanError(null)
-      setSelectedObjectIndex(0)
-      setShowBoxes(true)
-      setPhase("scanning")
-      setTimeout(() => {
-        setScanResult({
-          ...buildOfflineDemoViewModel(),
-          message: "Kết quả quét thử ảnh mẫu dành cho Khách. Đăng nhập để chụp hoặc tải ảnh rác thật của bạn.",
-        })
-        setPhase("done")
-      }, 450)
-      return
-    }
-
+  const executeScan = async (explicitFile?: File) => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
@@ -551,6 +767,11 @@ export default function Scanner() {
       setScanResult(vm)
       setSelectedObjectIndex(0)
       setPhase("done")
+      setScansToday((prev) => {
+        const next = prev + 1
+        writeDailyScanCount(quotaUserKey, next)
+        return next
+      })
       refreshMyFeedbacks()
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") {
@@ -572,6 +793,66 @@ export default function Scanner() {
       }
       setPhase("idle")
     }
+  }
+
+  const runScan = async (explicitFile?: File) => {
+    const hasInput = Boolean(explicitFile || file || useSample)
+    if (!hasInput) return
+
+    const candidateFile = explicitFile ?? file
+    if (candidateFile && candidateFile.size > MAX_SCAN_IMAGE_BYTES) {
+      setFile(null)
+      setUseSample(false)
+      setScanResult(null)
+      setPhase("idle")
+      setScanError({
+        message: "Kích thước ảnh tải lên vượt quá giới hạn tối đa 10 MB. Vui lòng chọn ảnh có dung lượng nhỏ hơn 10 MB.",
+        code: "MSG-CLS-04",
+        canPreviewOffline: false,
+      })
+      return
+    }
+
+    if (isGuest) {
+      if (!useSample || explicitFile || file) {
+        openAuthPopup("login")
+        return
+      }
+      // Khách được phép quét thử ảnh mẫu demo bằng mô phỏng nội bộ không tiêu tốn tài nguyên AI Backend
+      setScanError(null)
+      setSelectedObjectIndex(0)
+      setShowBoxes(true)
+      setPhase("scanning")
+      setTimeout(() => {
+        setScanResult({
+          ...buildOfflineDemoViewModel(),
+          message: "Kết quả quét thử ảnh mẫu dành cho Khách. Đăng nhập để chụp hoặc tải ảnh rác thật của bạn.",
+        })
+        setPhase("done")
+      }, 450)
+      return
+    }
+
+    if (!isAdFree && scansToday >= FREE_DAILY_AI_SCANS) {
+      if (explicitFile) {
+        setFile(explicitFile)
+        setUseSample(false)
+      }
+      setPendingScanTarget({ explicitFile })
+      setAdGateElapsedSec(0)
+      setAdGateCampaign(pickSponsorCampaign(scanResult?.categoryCode, scansToday))
+      return
+    }
+
+    await executeScan(explicitFile)
+  }
+
+  const handleConfirmAdGateScan = () => {
+    if (adGateElapsedSec < AD_UNLOCK_DURATION_SEC) return
+    const target = pendingScanTarget
+    setAdGateCampaign(null)
+    setPendingScanTarget(null)
+    void executeScan(target?.explicitFile)
   }
 
   const previewOfflineDemo = () => {
@@ -724,7 +1005,7 @@ export default function Scanner() {
                     Lịch sử quét &amp; báo sai AI của tôi
                   </p>
                   <p className="mt-0.5 text-xs tabular-nums text-muted">
-                    {myScanHistory.length} lượt quét · {myFeedbacks.length} báo sai
+                    {totalScanHistoryCount} lượt quét · {totalFeedbackCount} báo sai
                   </p>
                 </div>
                 <span className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface-2 px-3 text-[13px] font-semibold text-brand-deep transition-colors hover:border-sage-line hover:bg-surface-3">
@@ -829,9 +1110,16 @@ export default function Scanner() {
             canScan={!!preview}
             result={activeResult}
             error={scanError}
+            isGuest={isGuest}
+            isAdFree={isAdFree}
+            currentTier={currentTier}
+            scansToday={scansToday}
+            freeDailyLimit={FREE_DAILY_AI_SCANS}
+            upgradePath={upgradePath}
             onScan={() => void runScan()}
             onPreviewOffline={previewOfflineDemo}
             onFeedbackSubmitted={refreshMyFeedbacks}
+            onOpenSponsorGuide={(campaign) => setSponsorGuideModal(campaign)}
             onSelectPrimary={
               activeResult && activeResult.objects.length > 1 && selectedObjectIndex !== 0
                 ? () => setSelectedObjectIndex(0)
@@ -840,6 +1128,34 @@ export default function Scanner() {
           />
         </section>
       </div>
+
+      {adGateCampaign && (
+        <ScannerSponsorModal
+          mode="gate"
+          campaign={adGateCampaign}
+          elapsedSec={adGateElapsedSec}
+          durationSec={AD_UNLOCK_DURATION_SEC}
+          freeDailyLimit={FREE_DAILY_AI_SCANS}
+          upgradePath={upgradePath}
+          onClose={() => {
+            setAdGateCampaign(null)
+            setPendingScanTarget(null)
+          }}
+          onConfirmScan={handleConfirmAdGateScan}
+        />
+      )}
+
+      {sponsorGuideModal && !adGateCampaign && (
+        <ScannerSponsorModal
+          mode="guide"
+          campaign={sponsorGuideModal}
+          elapsedSec={AD_UNLOCK_DURATION_SEC}
+          durationSec={AD_UNLOCK_DURATION_SEC}
+          freeDailyLimit={FREE_DAILY_AI_SCANS}
+          upgradePath={upgradePath}
+          onClose={() => setSponsorGuideModal(null)}
+        />
+      )}
     </div>
   )
 }
@@ -1192,7 +1508,7 @@ function UploadZone({
         <p className="mt-1.5 text-sm leading-6 text-muted">
           {isGuest
             ? "Khách có thể dùng thử ảnh mẫu AI bên dưới. Đăng nhập để chụp hoặc tải ảnh rác thật từ thiết bị."
-            : "Hỗ trợ JPG, PNG, WEBP. AI tự động đóng khung từng món rác và ưu tiên vật thể ở giữa khung ngắm."}
+            : "Hỗ trợ JPG, PNG, WEBP (tối đa 10 MB). AI tự động đóng khung từng món rác và ưu tiên vật thể ở giữa khung ngắm."}
         </p>
       </div>
 
@@ -1215,7 +1531,11 @@ function UploadZone({
             type="file"
             accept=".jpg,.jpeg,.png,.webp,.bmp,image/*"
             className="sr-only"
-            onChange={(e) => e.target.files?.[0] && onPick(e.target.files[0])}
+            onChange={(e) => {
+              const picked = e.target.files?.[0]
+              e.target.value = ""
+              if (picked) onPick(picked)
+            }}
           />
         </label>
       </div>
@@ -1238,19 +1558,33 @@ function AiPanel({
   canScan,
   result,
   error,
+  isGuest,
+  isAdFree,
+  currentTier,
+  scansToday,
+  freeDailyLimit,
+  upgradePath,
   onScan,
   onPreviewOffline,
   onSelectPrimary,
   onFeedbackSubmitted,
+  onOpenSponsorGuide,
 }: {
   phase: Phase
   canScan: boolean
   result: ViewModelResult | null
   error: { message: string; code?: string; canPreviewOffline: boolean } | null
+  isGuest: boolean
+  isAdFree: boolean
+  currentTier: string
+  scansToday: number
+  freeDailyLimit: number
+  upgradePath: string
   onScan: () => void
   onPreviewOffline: () => void
   onSelectPrimary?: () => void
   onFeedbackSubmitted?: () => void
+  onOpenSponsorGuide: (campaign: ScannerSponsorCampaign) => void
 }) {
   const faceMeta =
     phase === "done" && result?.isOod
@@ -1297,13 +1631,15 @@ function AiPanel({
           <p className="font-semibold text-warn">Không thể hoàn tất quét AI</p>
           <p className="mt-1 text-body">{error.message}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onScan}
-              className="btn-primary min-h-10 px-4 text-[13px] font-semibold sm:min-h-9"
-            >
-              Thử quét lại
-            </button>
+            {canScan && (
+              <button
+                type="button"
+                onClick={onScan}
+                className="btn-primary min-h-10 px-4 text-[13px] font-semibold sm:min-h-9"
+              >
+                Thử quét lại
+              </button>
+            )}
             {error.canPreviewOffline && (
               <button
                 type="button"
@@ -1340,17 +1676,58 @@ function AiPanel({
         )}
 
         {phase === "done" && result && (
-          result.isOod ? (
-            <OodResult
-              result={result}
-              onSelectPrimary={onSelectPrimary}
-              onFeedbackSubmitted={onFeedbackSubmitted}
+          <div className="flex flex-col gap-3">
+            {result.isOod ? (
+              <OodResult
+                result={result}
+                onSelectPrimary={onSelectPrimary}
+                onFeedbackSubmitted={onFeedbackSubmitted}
+              />
+            ) : (
+              <ScanResult result={result} onFeedbackSubmitted={onFeedbackSubmitted} />
+            )}
+
+            <ScannerSponsoredCard
+              categoryCode={result.categoryCode}
+              isGuest={isGuest}
+              isAdFree={isAdFree}
+              currentTier={currentTier}
+              scansToday={scansToday}
+              freeDailyLimit={freeDailyLimit}
+              upgradePath={upgradePath}
+              onOpenSponsorGuide={onOpenSponsorGuide}
             />
-          ) : (
-            <ScanResult result={result} onFeedbackSubmitted={onFeedbackSubmitted} />
-          )
+          </div>
         )}
       </div>
+
+      {phase !== "done" && !isGuest && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3 text-xs text-muted">
+          {isAdFree ? (
+            <span className="font-semibold text-brand-deep">
+              VIP Ad-Free AI Scanner · Gói {currentTier} (Quét không giới hạn &amp; Không quảng cáo)
+            </span>
+          ) : (
+            <>
+              <span className="tabular-nums">
+                Lượt quét AI miễn phí hôm nay:{" "}
+                <strong className="text-ink">
+                  {Math.min(scansToday, freeDailyLimit)}/{freeDailyLimit}
+                </strong>{" "}
+                {scansToday >= freeDailyLimit
+                  ? `(từ lượt ${freeDailyLimit + 1}: xem tài trợ ${AD_UNLOCK_DURATION_SEC}s để mở khóa)`
+                  : "(không chặn quảng cáo)"}
+              </span>
+              <Link
+                to={upgradePath}
+                className="font-semibold text-brand-deep underline underline-offset-4 hover:text-brand"
+              >
+                Nâng cấp VIP →
+              </Link>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -1418,6 +1795,213 @@ function AiFace({
         )}
       </div>
       {action}
+    </div>
+  )
+}
+
+function ScannerSponsoredCard({
+  categoryCode,
+  isGuest,
+  isAdFree,
+  currentTier,
+  scansToday,
+  freeDailyLimit,
+  upgradePath,
+  onOpenSponsorGuide,
+}: {
+  categoryCode?: string
+  isGuest: boolean
+  isAdFree: boolean
+  currentTier: string
+  scansToday: number
+  freeDailyLimit: number
+  upgradePath: string
+  onOpenSponsorGuide: (campaign: ScannerSponsorCampaign) => void
+}) {
+  if (isAdFree) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand/6 px-3.5 py-2.5 text-xs">
+        <span className="font-semibold text-brand-deep">
+          VIP Ad-Free AI Scanner · Gói {currentTier} — Quét AI không giới hạn &amp; Đã tắt quảng cáo
+        </span>
+        <Link to={upgradePath} className="font-semibold text-brand-deep underline underline-offset-4 hover:text-brand">
+          Gói thành viên
+        </Link>
+      </div>
+    )
+  }
+
+  const campaign = pickSponsorCampaign(categoryCode, scansToday)
+  const remainingFree = Math.max(0, freeDailyLimit - scansToday)
+
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/90 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+          Tài trợ theo danh mục · {campaign.badge}
+        </span>
+        {!isGuest && (
+          <span className="text-[11px] font-semibold tabular-nums text-brand-deep">
+            Miễn phí hôm nay: {Math.min(scansToday, freeDailyLimit)}/{freeDailyLimit} lượt
+            {remainingFree === 0 ? " (cần xem tài trợ 5s từ lượt sau)" : ""}
+          </span>
+        )}
+      </div>
+
+      <p className="mt-2 text-sm font-bold text-ink">
+        {campaign.sponsor}: {campaign.title}
+      </p>
+      <p className="mt-1 text-xs leading-5 text-body">{campaign.tagline}</p>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2.5">
+        <button
+          type="button"
+          onClick={() => onOpenSponsorGuide(campaign)}
+          className="text-xs font-semibold text-ink underline underline-offset-4 hover:text-brand-deep"
+        >
+          Xem mẹo sơ chế từ đối tác
+        </button>
+
+        <Link
+          to={upgradePath}
+          className="text-xs font-semibold text-brand-deep underline underline-offset-4 hover:text-brand"
+        >
+          Nâng cấp VIP: Quét không giới hạn &amp; Tắt quảng cáo →
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+function ScannerSponsorModal({
+  mode,
+  campaign,
+  elapsedSec,
+  durationSec,
+  freeDailyLimit,
+  upgradePath,
+  onClose,
+  onConfirmScan,
+}: {
+  mode: "gate" | "guide"
+  campaign: ScannerSponsorCampaign
+  elapsedSec: number
+  durationSec: number
+  freeDailyLimit: number
+  upgradePath: string
+  onClose: () => void
+  onConfirmScan?: () => void
+}) {
+  const isGate = mode === "gate"
+  const finished = !isGate || elapsedSec >= durationSec
+  const remainingSec = Math.max(0, durationSec - elapsedSec)
+  const progressPct = isGate
+    ? Math.min(100, Math.round((elapsedSec / Math.max(1, durationSec)) * 100))
+    : 100
+  const activeTipIdx = isGate
+    ? Math.min(
+        campaign.tips.length - 1,
+        Math.floor((elapsedSec / Math.max(1, durationSec)) * campaign.tips.length),
+      )
+    : 0
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="scanner-sponsor-modal-title"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4 backdrop-blur-[2px]"
+    >
+      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-white shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
+          <div>
+            <p className="text-[11px] font-semibold tracking-wider text-brand uppercase">
+              {campaign.sponsor} · {campaign.badge}
+            </p>
+            <h3 id="scanner-sponsor-modal-title" className="text-sm font-bold text-ink">
+              {isGate
+                ? `Mở khóa lượt quét AI miễn phí (Đã dùng ${freeDailyLimit}/${freeDailyLimit} lượt nhanh)`
+                : campaign.title}
+            </h3>
+          </div>
+          <span className="shrink-0 rounded-full bg-surface-2 px-3 py-1 text-xs font-bold tabular-nums text-ink">
+            {isGate ? (finished ? "Đã mở khóa" : `Còn ${remainingSec}s`) : "Hướng dẫn đối tác"}
+          </span>
+        </div>
+
+        <div className="bg-gradient-to-br from-[#0f291e] via-[#14532d] to-[#166534] px-6 py-6 text-white">
+          {isGate && (
+            <p className="mb-3 rounded-lg bg-white/10 px-3 py-2 text-xs leading-5 text-emerald-100">
+              Bạn đã sử dụng hết {freeDailyLimit}/{freeDailyLimit} lượt quét AI tốc độ cao miễn phí hôm nay.
+              Xem nhanh thông điệp tài trợ xanh ({durationSec} giây) để tiếp tục quét AI ngay, hoặc nâng cấp gói VIP để quét không giới hạn.
+            </p>
+          )}
+
+          {isGate ? (
+            <>
+              <span className="text-xs font-semibold text-emerald-200">
+                {campaign.tips[activeTipIdx].label}
+              </span>
+              <h4 className="mt-2 text-lg leading-7 font-bold">
+                {campaign.tips[activeTipIdx].headline}
+              </h4>
+              <p className="mt-1.5 min-h-[44px] text-sm leading-6 text-emerald-100">
+                {campaign.tips[activeTipIdx].detail}
+              </p>
+              <div className="mt-5">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-[width] duration-300"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <div className="mt-2 flex justify-between text-[11px] text-emerald-200 tabular-nums">
+                  <span>{progressPct}%</span>
+                  <span>
+                    {elapsedSec}/{durationSec} giây
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-3">
+              {campaign.tips.map((tip) => (
+                <div key={tip.label} className="rounded-xl bg-white/10 px-3.5 py-2.5">
+                  <p className="text-[11px] font-semibold text-emerald-200">{tip.label}</p>
+                  <p className="mt-0.5 text-sm font-bold text-white">{tip.headline}</p>
+                  <p className="mt-0.5 text-xs leading-5 text-emerald-100">{tip.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={onClose} className="btn-ghost h-10 px-3.5 text-sm">
+              {isGate ? "Huỷ" : "Đóng"}
+            </button>
+            <Link
+              to={upgradePath}
+              onClick={onClose}
+              className="text-xs font-semibold text-brand-deep underline underline-offset-4 hover:text-brand"
+            >
+              Nâng cấp VIP (Tắt quảng cáo)
+            </Link>
+          </div>
+
+          {isGate && (
+            <button
+              type="button"
+              disabled={!finished}
+              onClick={onConfirmScan}
+              className="btn btn-primary h-10 px-5 text-sm disabled:opacity-50"
+            >
+              {finished ? "Đã xem xong — Quét AI ngay" : `Đang phát (${remainingSec}s)`}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

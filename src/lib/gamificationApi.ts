@@ -54,6 +54,27 @@ export interface CheckinResultDto {
   limitedByDailyCap: boolean
 }
 
+export interface AdRewardStatusDto {
+  watchedToday: number
+  dailyLimit: number
+  remainingViews: number
+  pointsPerView: number
+  nextRewardPreview: number
+  dailyCapRemaining: number
+  walletBalance: number
+  isAdFree: boolean
+  currentTier: string
+}
+
+export interface AdRewardClaimResultDto {
+  pointsAwarded: number
+  watchedToday: number
+  dailyLimit: number
+  remainingViews: number
+  limitedByDailyCap: boolean
+  walletBalance: number
+}
+
 export interface GiftItemDto {
   id: string
   name: string
@@ -327,6 +348,29 @@ export async function fetchCheckinStatus(): Promise<ApiResponse<CheckinStatusDto
 export async function performDailyCheckin(): Promise<ApiResponse<CheckinResultDto>> {
   const res = await apiRequest<CheckinResultDto>("/api/v1/gamification/check-in", {
     method: "POST",
+  })
+  if (typeof res.data?.walletBalance === "number") setSpendPoints(res.data.walletBalance)
+  return res
+}
+
+export async function fetchAdRewardStatus(): Promise<ApiResponse<AdRewardStatusDto>> {
+  const res = await apiRequest<AdRewardStatusDto>("/api/v1/gamification/ads/status")
+  if (typeof res.data?.walletBalance === "number") setSpendPoints(res.data.walletBalance)
+  return res
+}
+
+export async function claimAdReward(payload?: {
+  campaignId?: string
+  campaignTitle?: string
+  watchedSeconds?: number
+}): Promise<ApiResponse<AdRewardClaimResultDto>> {
+  const res = await apiRequest<AdRewardClaimResultDto>("/api/v1/gamification/ads/claim", {
+    method: "POST",
+    body: JSON.stringify({
+      campaignId: payload?.campaignId,
+      campaignTitle: payload?.campaignTitle,
+      watchedSeconds: payload?.watchedSeconds ?? 10,
+    }),
   })
   if (typeof res.data?.walletBalance === "number") setSpendPoints(res.data.walletBalance)
   return res

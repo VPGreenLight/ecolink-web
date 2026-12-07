@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import CheckIn from "@/components/CheckIn"
+import SponsoredEcoAd from "@/components/SponsoredEcoAd"
 import SearchFilterBar from "@/components/SearchFilterBar"
 import PaginationBar, { paginateItems } from "@/components/PaginationBar"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
@@ -408,6 +409,15 @@ export default function Rewards() {
           />
         </div>
       </section>
+
+      {/* Quảng cáo Tài trợ Xanh & Xem Video nhận điểm (tự ẩn banner khi IsAdFree = true) */}
+      <SponsoredEcoAd
+        onEarn={(n) => setSpend(addSpendPoints(n))}
+        onSyncBalance={(b) => {
+          setSpend(b)
+          if (liveRewardsUser) void loadLiveData()
+        }}
+      />
 
       {notice && (
         <div

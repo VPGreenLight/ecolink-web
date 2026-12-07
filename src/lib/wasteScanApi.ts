@@ -361,6 +361,7 @@ export const WASTE_CATEGORY_META: Record<string, WasteCategoryMeta> = {
 WASTE_CATEGORY_META["brown-glass"] = WASTE_CATEGORY_META.glass
 WASTE_CATEGORY_META["green-glass"] = WASTE_CATEGORY_META.glass
 WASTE_CATEGORY_META["white-glass"] = WASTE_CATEGORY_META.glass
+WASTE_CATEGORY_META["organic"] = WASTE_CATEGORY_META.biological
 
 export const AI_CLASS_OPTIONS = [
   { code: "plastic", label: "Nhựa tái chế (Plastic)" },
