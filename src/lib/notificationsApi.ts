@@ -308,7 +308,7 @@ export function resolveNotificationTarget(
       return { to: "/admin/reconciliation", label: "Xem đối soát" }
     }
     if (effectiveRole === "user") {
-      return { to: "/user/payout#citizen-packages", label: "Xem gói dịch vụ" }
+      return { to: "/user/payout#user-packages", label: "Xem gói dịch vụ" }
     }
   }
 
@@ -356,7 +356,7 @@ export function resolveNotificationTarget(
   }
   if (hasText("gói dịch vụ", "gói pro", "premium", "vietqr")) {
     return {
-      to: effectiveRole === "recycler" ? "/recycler/packages" : "/user/payout#citizen-packages",
+      to: effectiveRole === "recycler" ? "/recycler/packages" : "/user/payout#user-packages",
       label: "Xem gói dịch vụ",
     }
   }

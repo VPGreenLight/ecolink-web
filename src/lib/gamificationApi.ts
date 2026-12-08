@@ -317,7 +317,7 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
 }
 
 // ============================================================
-// Public / Citizen / Recycler
+// Public / User / Recycler
 // ============================================================
 
 export function fetchMyEcoProfile(): Promise<ApiResponse<EcoProfileDto>> {

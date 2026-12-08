@@ -1907,7 +1907,7 @@ function PartnerDetail({
         )}
 
         {reviewsSummary && reviewsSummary.reviews.items.length > 0 ? (
-          <CitizenReviewsCarousel
+          <UserReviewsCarousel
             reviews={reviewsSummary.reviews.items}
             currentUserId={session?.id}
             reportingReviewId={reportingReviewId}
@@ -1935,7 +1935,7 @@ function PartnerDetail({
   )
 }
 
-function CitizenReviewsCarousel({
+function UserReviewsCarousel({
   reviews,
   currentUserId,
   reportingReviewId,

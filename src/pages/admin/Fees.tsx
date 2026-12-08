@@ -86,7 +86,7 @@ function emptyFormState(pkg?: AdminServicePackageDto): PackageFormState {
 
 const ROLE_LABEL: Record<string, string> = {
   All: "Tất cả (User + Recycler)",
-  User: "Người dân (Citizen)",
+  User: "Người dân (User)",
   Recycler: "Cơ sở thu mua (KYB)",
 }
 

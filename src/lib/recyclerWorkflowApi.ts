@@ -321,7 +321,7 @@ export interface StaffApplicationView extends Application {
 /* ------------------------------------------------------------------ Demo Role JWT Bridge & Local Sync */
 
 const DEMO_BACKEND_CREDENTIALS: Record<Role, { usernameOrEmail: string; password: string }> = {
-  user: { usernameOrEmail: "citizen", password: "citizen123" },
+  user: { usernameOrEmail: "user", password: "user123" },
   recycler: { usernameOrEmail: "recycler", password: "recycler123" },
   staff: { usernameOrEmail: "staff", password: "staff123" },
   admin: { usernameOrEmail: "admin", password: "admin123" },

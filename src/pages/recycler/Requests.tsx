@@ -925,7 +925,7 @@ export default function Requests() {
           <ul className="grid gap-3 md:grid-cols-2">
             {paginateItems(myComplaints, cmpPage, FIXED_PAGE_SIZE).map((c) => {
               const roleLabel =
-                c.complainantRole === "Citizen"
+                c.complainantRole === "User"
                   ? "Người dân"
                   : c.complainantRole === "Recycler"
                     ? "Cơ sở thu mua"

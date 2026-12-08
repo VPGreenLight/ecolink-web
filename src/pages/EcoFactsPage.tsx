@@ -95,7 +95,7 @@ export default function EcoFactsPage() {
   const session = useSession()
   const isGuest = !session && !isSsrSmokeTest()
   const hasLiveAuth = hasLiveBackendAuth()
-  const isNonCitizenLiveRole = hasLiveAuth && Boolean(session && session.role !== "user")
+  const isNonUserLiveRole = hasLiveAuth && Boolean(session && session.role !== "user")
   const liveTreeUser = hasLiveAuth && session?.role === "user"
   const [tree, setTree] = useState<TreeState>(() => loadInitialState(hasLiveAuth || isGuest))
   const [backendTree, setBackendTree] = useState<VirtualTreeDto | null>(null)
@@ -345,7 +345,7 @@ export default function EcoFactsPage() {
       openAuthPopup("login")
       return
     }
-    if (isNonCitizenLiveRole) {
+    if (isNonUserLiveRole) {
       setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
       return
     }
@@ -439,7 +439,7 @@ export default function EcoFactsPage() {
       openAuthPopup("login")
       return
     }
-    if (isNonCitizenLiveRole) {
+    if (isNonUserLiveRole) {
       setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
       return
     }
@@ -530,7 +530,7 @@ export default function EcoFactsPage() {
       openAuthPopup("login")
       return
     }
-    if (isNonCitizenLiveRole) {
+    if (isNonUserLiveRole) {
       setOfficialMsg("Theo quy định BR-GAM-08, tính năng Cây Ảo & mở khóa Eco Fact dành riêng cho tài khoản Người dân.")
       return
     }
@@ -600,12 +600,12 @@ export default function EcoFactsPage() {
 
   const waterDisabled = Boolean(
     isWatering ||
-      isNonCitizenLiveRole ||
+      isNonUserLiveRole ||
       (liveTreeUser && backendTree && !backendTree.canWater),
   )
   const fertilizeDisabled = Boolean(
     isFertilizing ||
-      isNonCitizenLiveRole ||
+      isNonUserLiveRole ||
       tree.isDead ||
       (liveTreeUser && backendTree && !backendTree.canFertilize),
   )
@@ -887,7 +887,7 @@ export default function EcoFactsPage() {
                 <span className="text-[11px] font-semibold text-muted">
                   {isGuest
                     ? "Chế độ xem trước cho Khách"
-                    : isNonCitizenLiveRole
+                    : isNonUserLiveRole
                       ? "Áp dụng cho Người dân"
                       : liveTreeUser && backendTree
                         ? `Tưới: ${backendTree.dailyWaterCount}/${backendTree.dailyLimit} · Bón: ${backendTree.dailyFertilizeCount}/${backendTree.dailyFertilizeLimit}${backendTree.fertilizerPacks > 0 ? ` (+${backendTree.fertilizerPacks} túi)` : ""}`
@@ -1017,9 +1017,9 @@ export default function EcoFactsPage() {
                 </div>
               )}
 
-              {isNonCitizenLiveRole && (
+              {isNonUserLiveRole && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
-                  Theo quy tắc <span className="font-bold">BR-GAM-08</span>, Cây Ảo và phần thưởng chăm cây áp dụng riêng cho tài khoản Người dân (Citizen).
+                  Theo quy tắc <span className="font-bold">BR-GAM-08</span>, Cây Ảo và phần thưởng chăm cây áp dụng riêng cho tài khoản Người dân (User).
                 </div>
               )}
 

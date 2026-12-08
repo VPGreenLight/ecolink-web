@@ -163,7 +163,7 @@ export interface ComplaintSummaryDto {
   receiptCode?: string | null
   complainantId: string
   complainantName: string
-  complainantRole: "Citizen" | "Recycler" | string
+  complainantRole: "User" | "Recycler" | string
   respondentId: string
   respondentName: string
   category: ComplaintCategoryCode | string

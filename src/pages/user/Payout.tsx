@@ -27,7 +27,7 @@ function buildDemoQrOrder(pkg: ServicePackageCatalogDto): PayInOrderDto {
   const qrCodeUrl = `https://img.vietqr.io/image/970422-090123456789-compact2.png?amount=${pkg.priceVnd}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent("CONG TY CO PHAN ECOLINK")}`
   return {
     id: `demo-${orderCode}`,
-    userId: "demo-citizen",
+    userId: "demo-user",
     packageId: pkg.id,
     packageCode: pkg.packageCode,
     packageName: pkg.packageName,
@@ -62,7 +62,7 @@ function statusMeta(order: PayInOrderDto): { label: string; tone: "todo" | "wait
   return { label: "Chờ chuyển khoản", tone: "wait" }
 }
 
-/** U-16 Gói dịch vụ Citizen & Thanh toán VietQR Động (nền tảng không giữ tiền hộ bán phế liệu — BR-DSP-04).
+/** U-16 Gói dịch vụ User & Thanh toán VietQR Động (nền tảng không giữ tiền hộ bán phế liệu — BR-DSP-04).
  *
  *  Kết nối trực tiếp tới:
  *   - `GET /api/v1/service-packages?targetRole=User` (STT 120)
@@ -224,7 +224,7 @@ export default function Payout() {
   }
 
   const primaryActiveSub = activeSubs[0]
-  const citizenPackages = packages.filter(
+  const userPackages = packages.filter(
     (pkg) => pkg.targetRole !== "Recycler" && pkg.packageCode.toUpperCase() !== "PRO",
   )
   const isUpgradedTier = entitlements.currentTier.toUpperCase() !== "BASIC"
@@ -249,7 +249,7 @@ export default function Payout() {
       />
 
       {/* Khu vực U-16: Bảng gói dịch vụ 3 cấp bậc & Thanh toán VietQR Động */}
-      <section id="citizen-packages" className="card flex flex-col gap-5 p-5 md:p-6">
+      <section id="user-packages" className="card flex flex-col gap-5 p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-soft pb-4">
           <div>
             <p className="text-[11px] font-bold tracking-[0.12em] text-brand uppercase">
@@ -291,7 +291,7 @@ export default function Payout() {
         )}
 
         <div className="grid gap-4 md:grid-cols-2">
-          {citizenPackages.map((pkg) => {
+          {userPackages.map((pkg) => {
             const isBasic = pkg.isDefaultFree || pkg.packageCode.toUpperCase() === "BASIC"
             const isIncludedInHigherPlan =
               Boolean(pkg.isIncludedInHigherPlan) || (isBasic && isUpgradedTier)

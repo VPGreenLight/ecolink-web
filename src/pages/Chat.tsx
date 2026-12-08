@@ -1375,7 +1375,7 @@ export default function Chat() {
 
       touchOrderPreview(targetOrderId, text, created.sentAt || new Date().toISOString(), 0, {
         senderId: session?.id,
-        senderRole: role === "recycler" ? "Recycler" : "Citizen",
+        senderRole: role === "recycler" ? "Recycler" : "User",
       })
 
       if (!prevOrderId || targetOrderId !== prevOrderId) {
@@ -1454,7 +1454,7 @@ export default function Chat() {
         0,
         {
           senderId: session?.id,
-          senderRole: role === "recycler" ? "Recycler" : "Citizen",
+          senderRole: role === "recycler" ? "Recycler" : "User",
         },
       )
 
@@ -1543,7 +1543,7 @@ export default function Chat() {
         0,
         {
           senderId: session?.id,
-          senderRole: role === "recycler" ? "Recycler" : "Citizen",
+          senderRole: role === "recycler" ? "Recycler" : "User",
           rawStatus: "Negotiating",
           isInquiryOnly: false,
           slot: proposalSlot,
@@ -2062,7 +2062,7 @@ export default function Chat() {
 
     const isMe =
       Boolean(session?.id && m.senderUserId === session.id) ||
-      (role === "user" && m.senderRole === "Citizen") ||
+      (role === "user" && m.senderRole === "User") ||
       (role === "recycler" && m.senderRole === "Recycler")
 
     return (
@@ -2555,7 +2555,7 @@ export default function Chat() {
                 const latest = g.latestOrder
                 const minePrefix =
                   Boolean(session?.id && latest.lastMessageSenderId === session.id) ||
-                  (!isRecycler && latest.lastMessageSenderRole === "Citizen") ||
+                  (!isRecycler && latest.lastMessageSenderRole === "User") ||
                   (isRecycler && latest.lastMessageSenderRole === "Recycler")
                 const fallbackPreview = latest.categoryCode
                   ? `${categoryLabel(latest.categoryCode)}${latest.weightKg ? ` · ${latest.weightKg} kg` : ""}`

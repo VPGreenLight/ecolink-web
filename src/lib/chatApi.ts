@@ -5,7 +5,7 @@
  * Tương thích:
  * - 7 REST Endpoints tại /api/v1/trade/orders/{orderId}/* (BR-NEG-01..05)
  * - SignalR Hub tại /hubs/negotiation-chat (WebSocket + LongPolling fallback)
- * - Tự động đồng bộ JWT token theo vai trò (Citizen, Recycler, Staff)
+ * - Tự động đồng bộ JWT token theo vai trò (User, Recycler, Staff)
  * - Hỗ trợ chế độ ngoại tuyến (Offline Demo Cache) mượt mà khi chạy trình diễn
  * - An toàn 100% với Node.js SSR (npm run check & npm run check:routes)
  */
@@ -65,7 +65,7 @@ export interface ChatMessageDto {
   orderId: string
   senderUserId: string
   senderName: string
-  senderRole: "Citizen" | "Recycler" | "Staff" | "System" | string
+  senderRole: "User" | "Recycler" | "Staff" | "System" | string
   messageType: ChatMessageType
   messageContent?: string | null
   attachmentUrl?: string | null
@@ -756,7 +756,7 @@ function fallbackSendChatMessage(
     ? "22222222-2222-2222-2222-222222222222"
     : "11111111-1111-1111-1111-111111111111"
   const senderName = session?.name || (isRecycler ? thread.facilityName : thread.citizenName)
-  const senderRole = isRecycler ? "Recycler" : "Citizen"
+  const senderRole = isRecycler ? "Recycler" : "User"
 
   const newMsg: ChatMessageDto = {
     id: `msg-${Date.now()}`,
@@ -788,7 +788,7 @@ function fallbackSendProposal(
     ? "22222222-2222-2222-2222-222222222222"
     : "11111111-1111-1111-1111-111111111111"
   const senderName = session?.name || (isRecycler ? thread.facilityName : thread.citizenName)
-  const senderRole = isRecycler ? "Recycler" : "Citizen"
+  const senderRole = isRecycler ? "Recycler" : "User"
 
   // Chuyển các đề xuất Pending cũ sang Superseded (BR-NEG-03)
   for (const m of thread.messages.items) {

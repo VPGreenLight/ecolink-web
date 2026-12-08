@@ -7,7 +7,7 @@ import {
   type PayInOrderDto,
 } from "@/lib/servicePackageApi"
 
-/** Modal thanh toán VietQR Động (EMVCo Napas 24/7) cho Citizen (U-16) và Recycler (R-07).
+/** Modal thanh toán VietQR Động (EMVCo Napas 24/7) cho User (U-16) và Recycler (R-07).
  *  Bao gồm đồng hồ đếm ngược 15 phút, polling 3 giây/lần, nút sao chép STK/nội dung CK,
  *  nút hủy đơn (STT 122) và các tùy chọn giả lập Demo (STT 119). */
 export default function VietQrCheckoutModal({
