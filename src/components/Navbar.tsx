@@ -236,7 +236,7 @@ function AccountMenu() {
                         Lịch sử biên nhận
                       </Link>
                       <Link
-                        to="/user/payout#citizen-packages"
+                        to="/user/payout#user-packages"
                         onClick={() => setOpen(false)}
                         className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink"
                       >

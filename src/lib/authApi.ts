@@ -63,7 +63,7 @@ export interface BackendAuthResponseDto {
   message?: string
 }
 
-export interface RegisterCitizenInput {
+export interface RegisterUserInput {
   fullName: string
   email: string
   password: string
@@ -92,17 +92,17 @@ export interface SeededDemoAccount {
 export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
   {
     label: "Người dân",
-    username: "citizen",
-    email: "citizen@ecolink.vn",
-    password: "citizen123",
+    username: "user",
+    email: "user@ecolink.vn",
+    password: "user123",
     role: "user",
     displayName: "Nguyễn Văn Dân",
   },
   {
-    label: "Công dân VIP",
-    username: "citizen_vip",
-    email: "citizen_vip@ecolink.vn",
-    password: "citizen123",
+    label: "Người dân VIP",
+    username: "user_vip",
+    email: "user_vip@ecolink.vn",
+    password: "user123",
     role: "user",
     displayName: "Trần Minh Anh (VIP)",
   },
@@ -150,9 +150,8 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
 
 /** Tương thích tên tài khoản ngắn cũ ("user" / "recycler") chỉ khi chạy ngoại tuyến không có Backend */
 const OFFLINE_LEGACY_ALIASES: Record<string, { role: Role; name: string; email: string }> = {
-  user: { role: "user", name: "Nguyễn Đức", email: "citizen@ecolink.vn" },
-  citizen: { role: "user", name: "Nguyễn Văn Dân", email: "citizen@ecolink.vn" },
-  citizen_vip: { role: "user", name: "Trần Minh Anh (VIP)", email: "citizen_vip@ecolink.vn" },
+  user: { role: "user", name: "Nguyễn Văn Dân", email: "user@ecolink.vn" },
+  user_vip: { role: "user", name: "Trần Minh Anh (VIP)", email: "user_vip@ecolink.vn" },
   recycler: { role: "recycler", name: "Trần Thu Gom (Vựa phế liệu EcoGreen Hòa Lạc)", email: "recycler@ecolink.vn" },
   recycler_pro: { role: "recycler", name: "Lê Minh Hoàng (Tái chế Xanh Hòa Lạc Pro)", email: "recycler_pro@ecolink.vn" },
   collector: {
@@ -277,7 +276,7 @@ export async function loginWithCredentials(
       (acc) => acc.username === lower || acc.email === lower,
     )
     if (matchedSeeded && (password === matchedSeeded.password || password === "123")) {
-      const isVip = matchedSeeded.username === "citizen_vip" || matchedSeeded.username === "recycler_pro"
+      const isVip = matchedSeeded.username === "user_vip" || matchedSeeded.username === "recycler_pro"
       signIn(matchedSeeded.displayName, matchedSeeded.role, {
         username: matchedSeeded.username,
         email: matchedSeeded.email,
@@ -331,10 +330,10 @@ export async function loginWithCredentials(
   }
 }
 
-/* ------------------------------------------------------------------ 2. Register Citizen */
+/* ------------------------------------------------------------------ 2. Register User */
 
-export async function registerCitizenAccount(
-  input: RegisterCitizenInput,
+export async function registerUserAccount(
+  input: RegisterUserInput,
 ): Promise<AuthSessionResult> {
   const email = input.email.trim().toLowerCase()
   const fullName = input.fullName.trim()

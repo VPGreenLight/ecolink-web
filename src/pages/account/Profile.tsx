@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { CheckCircle2, Mail, X } from "lucide-react"
 import { Stat } from "@/components/Portal"
@@ -400,7 +400,7 @@ export default function Profile() {
               to={
                 session.role === "recycler"
                   ? "/recycler/packages"
-                  : "/user/payout#citizen-packages"
+                  : "/user/payout#user-packages"
               }
               className="inline-flex items-center justify-between gap-3 rounded-lg border border-brand/25 bg-brand/6 px-3.5 py-2.5 text-[13px] font-semibold text-brand-deep transition-colors hover:bg-brand/12"
             >

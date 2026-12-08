@@ -116,7 +116,7 @@ export function registerLogoutHook(fn: LogoutHook) {
 }
 
 /**
- * Chuẩn hoá tên vai trò trả về từ Backend C# (`Citizen`/`User`, `Recycler`/`Collector`, `Staff`, `Admin`)
+ * Chuẩn hoá tên vai trò trả về từ Backend C# (`User`, `Recycler`/`Collector`, `Staff`, `Admin`)
  * sang tập 4 vai trò chuẩn của Frontend.
  */
 export function mapBackendRole(rawRole?: string | null): Role {

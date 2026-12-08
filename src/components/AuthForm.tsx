@@ -9,7 +9,7 @@ import {
   loginWithCredentials,
   openGoogleAccountChooser,
   preloadGoogleIdentity,
-  registerCitizenAccount,
+  registerUserAccount,
 } from "@/lib/authApi"
 
 type Mode = "login" | "register"
@@ -129,7 +129,7 @@ export default function AuthForm({
       return
     }
 
-    // Chế độ Đăng ký tài khoản Người dân (Citizen — POST /api/v1/auth/register)
+    // Chế độ Đăng ký tài khoản Người dân (User — POST /api/v1/auth/register)
     if (regFullName.trim().length < 2) {
       setErr("Họ và tên cần có ít nhất 2 ký tự.")
       return
@@ -160,7 +160,7 @@ export default function AuthForm({
 
     setSubmitting(true)
     try {
-      const res = await registerCitizenAccount({
+      const res = await registerUserAccount({
         fullName: regFullName,
         email: regEmail,
         phoneNumber: regPhone,
@@ -361,7 +361,7 @@ export default function AuthForm({
                   type="text"
                   value={loginId}
                   onChange={(e) => setLoginId(e.target.value)}
-                  placeholder="citizen@ecolink.vn hoặc citizen"
+                  placeholder="user@ecolink.vn hoặc user"
                   autoComplete="username"
                   required
                 />
