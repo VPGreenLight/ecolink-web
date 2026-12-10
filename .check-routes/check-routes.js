@@ -1,14 +1,15 @@
-import { C as signIn, O as useSession, T as syncSessionState, d as ROLE_LABEL, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, u as ROLE_HOME, w as signOut } from "./assets/api-B70m5qHb.js";
+import { C as signIn, O as useSession, T as syncSessionState, d as ROLE_LABEL, g as hasLiveBackendAuth, h as getSession, i as ensureActiveAuthSession, u as ROLE_HOME, w as signOut } from "./assets/api-B3uaAIdS.js";
 import { r as isSsrSmokeTest } from "./assets/hydration-DFDh5R3l.js";
-import { r as openAuthPopup } from "./assets/popupAuth-CRNAJgBX.js";
-import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-BwC4eyNz.js";
-import { _ as useEntitlements } from "./assets/servicePackageApi-B6HmMdIc.js";
-import { w as useHasUnclaimedBlogReward } from "./assets/blogApi-BijThD-Z.js";
+import { r as openAuthPopup } from "./assets/popupAuth-BA5aWHgr.js";
+import { a as getNotificationsPagePath, c as markAllOfflineNotificationsRead, d as resolveNotificationTarget, i as fetchMyNotifications, l as markNotificationRead, n as NOTIFICATIONS_UPDATED_EVENT, o as getOfflineNotifications, r as createNotificationHubConnection, s as markAllNotificationsRead, u as markOfflineNotificationRead } from "./assets/notificationsApi-C6NK1D8W.js";
+import { _ as useEntitlements } from "./assets/servicePackageApi-BmxhqinZ.js";
+import { w as useHasUnclaimedBlogReward } from "./assets/blogApi-Bmpyh6o9.js";
+import { _ as fetchUserHandoverRequestsList } from "./assets/recyclerWorkflowApi-CTpS6yrw.js";
 import { t as ConfirmLogoutDialog } from "./assets/ConfirmLogoutDialog-BCtW4PUy.js";
 import { t as UserAvatar } from "./assets/UserAvatar-Dhp9LzfI.js";
-import { g as fetchMyVirtualTree } from "./assets/gamificationApi-BbgdZwwJ.js";
+import { g as fetchMyVirtualTree } from "./assets/gamificationApi-BQq27p6H.js";
 import { c as getTreeAvatarImgClass, d as saveLiveTreePreview, i as getDefaultFrameForStage, l as readLiveTreePreview, o as getFrameSrc, r as clearLiveTreePreview, s as getStageName, u as readStoredTreePreview } from "./assets/virtualTree-mfjB_c6E.js";
-import { a as fetchCurrentUserProfile } from "./assets/authApi-D1xB9BjD.js";
+import { a as fetchCurrentUserProfile } from "./assets/authApi-BYv_XWXO.js";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Link, MemoryRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
@@ -195,7 +196,7 @@ var FOOTER_COLUMNS = [{
 var SUPPORT = {
 	title: "TRUNG TÂM HỖ TRỢ",
 	note: "Đường dây nóng điều phối thu gom và xử lý sự cố chất thải địa phương.",
-	links: ["1900 8828 (8:00 - 18:00)", "hotro@ecolink.vn"]
+	links: ["0862502458 (8:00 - 18:00)", "giangnd.dev@gmail.com"]
 };
 //#endregion
 //#region src/components/Navbar.tsx
@@ -296,7 +297,19 @@ function AccountMenu$1() {
 	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const [confirmLogout, setConfirmLogout] = useState(false);
+	const [pendingReceiptCount, setPendingReceiptCount] = useState(0);
 	const ref = useRef(null);
+	useEffect(() => {
+		if (!open || session?.role !== "user" || isSsrSmokeTest() || !hasLiveBackendAuth()) return;
+		let active = true;
+		fetchUserHandoverRequestsList("AwaitingConfirmation", 1, 20).then((res) => {
+			if (!active) return;
+			setPendingReceiptCount(res.items.length);
+		}).catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [open, session?.role]);
 	useEffect(() => {
 		if (!open) return;
 		const onDocClick = (e) => {
@@ -372,27 +385,33 @@ function AccountMenu$1() {
 								className: "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
 								children: [item.icon, item.label]
 							}, item.to)),
-							session.role === "user" && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs(Link, {
-								to: "/user/transactions",
-								onClick: () => setOpen(false),
-								className: "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
-								children: [/* @__PURE__ */ jsxs("svg", {
-									viewBox: "0 0 24 24",
-									fill: "none",
-									stroke: "currentColor",
-									strokeWidth: "1.8",
-									strokeLinecap: "round",
-									strokeLinejoin: "round",
-									"aria-hidden": "true",
-									className: "size-4 text-muted",
-									children: [/* @__PURE__ */ jsx("path", { d: "M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" }), /* @__PURE__ */ jsx("path", { d: "M8 7h8M8 11h8M8 15h5" })]
-								}), "Lịch sử biên nhận"]
-							}), /* @__PURE__ */ jsxs(Link, {
-								to: "/user/payout#citizen-packages",
-								onClick: () => setOpen(false),
-								className: "flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
-								children: [/* @__PURE__ */ jsxs("span", {
-									className: "flex items-center gap-3",
+							session.role === "user" && /* @__PURE__ */ jsxs(Fragment, { children: [
+								/* @__PURE__ */ jsxs(Link, {
+									to: "/user/receipt",
+									onClick: () => setOpen(false),
+									className: "flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
+									children: [/* @__PURE__ */ jsxs("span", {
+										className: "flex items-center gap-3",
+										children: [/* @__PURE__ */ jsxs("svg", {
+											viewBox: "0 0 24 24",
+											fill: "none",
+											stroke: "currentColor",
+											strokeWidth: "1.8",
+											strokeLinecap: "round",
+											strokeLinejoin: "round",
+											"aria-hidden": "true",
+											className: "size-4 text-muted",
+											children: [/* @__PURE__ */ jsx("path", { d: "M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" }), /* @__PURE__ */ jsx("path", { d: "m9 12 2 2 4-4" })]
+										}), "Xác nhận biên nhận"]
+									}), pendingReceiptCount > 0 && /* @__PURE__ */ jsx("span", {
+										className: "rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-amber-800",
+										children: pendingReceiptCount
+									})]
+								}),
+								/* @__PURE__ */ jsxs(Link, {
+									to: "/user/transactions",
+									onClick: () => setOpen(false),
+									className: "flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
 									children: [/* @__PURE__ */ jsxs("svg", {
 										viewBox: "0 0 24 24",
 										fill: "none",
@@ -402,13 +421,32 @@ function AccountMenu$1() {
 										strokeLinejoin: "round",
 										"aria-hidden": "true",
 										className: "size-4 text-muted",
-										children: [/* @__PURE__ */ jsx("path", { d: "M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" }), /* @__PURE__ */ jsx("path", { d: "M5 21h14" })]
-									}), "Gói dịch vụ"]
-								}), /* @__PURE__ */ jsx("span", {
-									className: "rounded-full bg-brand/12 px-2 py-0.5 text-[11px] font-bold text-brand-deep",
-									children: entitlements.currentTier
-								})]
-							})] }),
+										children: [/* @__PURE__ */ jsx("path", { d: "M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" }), /* @__PURE__ */ jsx("path", { d: "M8 7h8M8 11h8M8 15h5" })]
+									}), "Lịch sử biên nhận"]
+								}),
+								/* @__PURE__ */ jsxs(Link, {
+									to: "/user/payout#user-packages",
+									onClick: () => setOpen(false),
+									className: "flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-body transition-colors hover:bg-surface-2 hover:text-ink",
+									children: [/* @__PURE__ */ jsxs("span", {
+										className: "flex items-center gap-3",
+										children: [/* @__PURE__ */ jsxs("svg", {
+											viewBox: "0 0 24 24",
+											fill: "none",
+											stroke: "currentColor",
+											strokeWidth: "1.8",
+											strokeLinecap: "round",
+											strokeLinejoin: "round",
+											"aria-hidden": "true",
+											className: "size-4 text-muted",
+											children: [/* @__PURE__ */ jsx("path", { d: "M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" }), /* @__PURE__ */ jsx("path", { d: "M5 21h14" })]
+										}), "Gói dịch vụ"]
+									}), /* @__PURE__ */ jsx("span", {
+										className: "rounded-full bg-brand/12 px-2 py-0.5 text-[11px] font-bold text-brand-deep",
+										children: entitlements.currentTier
+									})]
+								})
+							] }),
 							session.role === "recycler" && /* @__PURE__ */ jsxs(Link, {
 								to: "/recycler/packages",
 								onClick: () => setOpen(false),
@@ -1632,22 +1670,18 @@ function AdminShell({ role }) {
 								children: "Mở menu"
 							})]
 						}),
-						role === "recycler" ? /* @__PURE__ */ jsx(Link, {
+						/* @__PURE__ */ jsx(Link, {
 							to: "/",
 							"aria-label": "EcoLink - Trang chủ",
 							className: "min-w-0 shrink-0",
 							children: /* @__PURE__ */ jsx("img", {
 								src: "/assets/brand/logo1.png",
 								alt: "EcoLink",
-								className: "h-6 w-auto sm:h-7"
+								className: "h-7 w-auto shrink-0 sm:h-8"
 							})
-						}) : /* @__PURE__ */ jsx("img", {
-							src: "/assets/brand/logo1.png",
-							alt: "EcoLink",
-							className: "h-6 w-auto shrink-0 sm:h-7"
 						}),
 						role !== "recycler" && /* @__PURE__ */ jsx("span", {
-							className: "shrink-0 rounded-md bg-brand/10 px-2 py-1 text-[10px] font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]",
+							className: "shrink-0 rounded-md bg-brand/10 px-2 py-0.5 text-[10px] leading-tight font-bold tracking-[0.08em] text-brand uppercase sm:text-[11px]",
 							children: ROLE_LABEL[role]
 						}),
 						/* @__PURE__ */ jsxs("div", {
@@ -1704,9 +1738,9 @@ function AdminShell({ role }) {
 								children: [/* @__PURE__ */ jsx("img", {
 									src: "/assets/brand/logo1.png",
 									alt: "EcoLink",
-									className: "h-6 w-auto"
+									className: "h-7 w-auto"
 								}), role !== "recycler" && /* @__PURE__ */ jsx("span", {
-									className: "rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-brand uppercase",
+									className: "rounded-md bg-brand/10 px-2 py-0.5 text-[10px] leading-tight font-bold tracking-[0.08em] text-brand uppercase",
 									children: ROLE_LABEL[role]
 								})]
 							}), /* @__PURE__ */ jsx("button", {
@@ -2179,60 +2213,60 @@ function RequireRole({ roles, children }) {
 *  đồng bộ, `lazy` chưa resolve sẽ render ra fallback nên phải nạp trước. */
 var loaders = {
 	Home: () => import("./assets/Home-BkvgQn6v.js"),
-	Blog: () => import("./assets/Blog-Q0rOWzYT.js"),
-	BlogDetail: () => import("./assets/BlogDetail-Cz9aB7UE.js"),
-	Rewards: () => import("./assets/Rewards-DJXtOF9W.js"),
-	LeaderboardPage: () => import("./assets/Leaderboard-fhVUW6qM.js"),
-	Scanner: () => import("./assets/Scanner-DuHyoxBo.js"),
-	MapPage: () => import("./assets/MapPage-CqhIlGP4.js"),
-	Feedback: () => import("./assets/Feedback-DKaVwkfQ.js"),
-	Guidance: () => import("./assets/Guidance-BehTgtBO.js"),
-	Waste: () => import("./assets/Waste-Bv3lyS3h.js"),
-	Chat: () => import("./assets/Chat-f0zF1iQu.js"),
-	JoinRecycler: () => import("./assets/JoinRecycler-UIiOXq4l.js"),
-	ResetPassword: () => import("./assets/ResetPassword-DxSglyOu.js"),
-	Terms: () => import("./assets/Terms-C3JsX7Kg.js"),
-	EcoFactsPage: () => import("./assets/EcoFactsPage-BO3G4hpz.js"),
-	Login: () => import("./assets/Login-BxbTq4gB.js"),
-	Register: () => import("./assets/Register-sO9QnvFp.js"),
-	Logout: () => import("./assets/Logout-BzA0XLtM.js"),
+	Blog: () => import("./assets/Blog-Iq3MWZvM.js"),
+	BlogDetail: () => import("./assets/BlogDetail-CyNe_dvR.js"),
+	Rewards: () => import("./assets/Rewards-nKNhJpwe.js"),
+	LeaderboardPage: () => import("./assets/Leaderboard-ChZzGyyZ.js"),
+	Scanner: () => import("./assets/Scanner-CwJ6gT4C.js"),
+	MapPage: () => import("./assets/MapPage-81ozOVGn.js"),
+	Feedback: () => import("./assets/Feedback-DgSYO-dT.js"),
+	Guidance: () => import("./assets/Guidance-BJukkise.js"),
+	Waste: () => import("./assets/Waste-CfJPmFSe.js"),
+	Chat: () => import("./assets/Chat-BogHg8La.js"),
+	JoinRecycler: () => import("./assets/JoinRecycler-Su4uknst.js"),
+	ResetPassword: () => import("./assets/ResetPassword-6BrlEyiH.js"),
+	Terms: () => import("./assets/Terms-p3lonQEJ.js"),
+	EcoFactsPage: () => import("./assets/EcoFactsPage-ZdCj_Ycw.js"),
+	Login: () => import("./assets/Login-CFXgO1Pv.js"),
+	Register: () => import("./assets/Register-BF1-Jo4M.js"),
+	Logout: () => import("./assets/Logout-CBR9RccQ.js"),
 	NotFound: () => import("./assets/NotFound-Cuzh8QZo.js"),
-	Profile: () => import("./assets/Profile-B_vQunjY.js"),
-	Notifications: () => import("./assets/Notifications-CKeJVJzG.js"),
-	Password: () => import("./assets/Password-SFodwuJO.js"),
-	Receipt: () => import("./assets/Receipt-BKoRQIqJ.js"),
-	Payout: () => import("./assets/Payout-CxYAWtaQ.js"),
-	Transactions: () => import("./assets/Transactions-BY3FmKdo.js"),
-	Gamification: () => import("./assets/Gamification-COdm-Pg6.js"),
-	RecyclerHome: () => import("./assets/Home-Dchd9yr7.js"),
-	RecyclerFacility: () => import("./assets/Facility-B8T7ekup.js"),
-	RecyclerReviews: () => import("./assets/Reviews-BX-93Eoc.js"),
-	RecyclerPackages: () => import("./assets/Packages-Ao5BQw9t.js"),
-	Requests: () => import("./assets/Requests-aj_a9PjQ.js"),
-	Catalog: () => import("./assets/Catalog-CS40IF6m.js"),
-	RecyclerReceipt: () => import("./assets/Receipt-CvsW3bLz.js"),
-	StaffHome: () => import("./assets/Home-Ckzuoq6w.js"),
-	AiReview: () => import("./assets/AiReview-Cam3DuOh.js"),
-	Dataset: () => import("./assets/Dataset-BEkffKWm.js"),
-	Applications: () => import("./assets/Applications-88Qh7g7_.js"),
-	Complaints: () => import("./assets/Complaints-zi6x4skg.js"),
-	Accounts: () => import("./assets/Accounts-M7YVVSAk.js"),
-	BlogEditor: () => import("./assets/BlogEditor-B5QrWDgh.js"),
-	EcoFacts: () => import("./assets/EcoFacts-tLyFg2b9.js"),
-	Gifts: () => import("./assets/Gifts-iNBZYTw7.js"),
-	AdminHome: () => import("./assets/Home-C09TWsSt.js"),
-	Reports: () => import("./assets/Reports-D1RvJ4KI.js"),
-	StaffAccounts: () => import("./assets/StaffAccounts-8dTyreg8.js"),
-	Permissions: () => import("./assets/Permissions-hjA80o9_.js"),
-	BlogReview: () => import("./assets/BlogReview-DV9DJ0BN.js"),
-	Categories: () => import("./assets/Categories-CDpyzPIf.js"),
-	Policy: () => import("./assets/Policy-Dy5dDY7R.js"),
-	GamificationConfig: () => import("./assets/Gamification-BdPOcd8P.js"),
-	LeaderboardConfig: () => import("./assets/Leaderboard-CItIR8T2.js"),
-	Fees: () => import("./assets/Fees-eVZ9cYEo.js"),
-	Reconciliation: () => import("./assets/Reconciliation-DR1bGbWy.js"),
-	AccountProfile: () => import("./assets/AccountProfile-45bpURCF.js"),
-	AccountPassword: () => import("./assets/AccountPassword-DBArcJUe.js")
+	Profile: () => import("./assets/Profile-CfzDfjye.js"),
+	Notifications: () => import("./assets/Notifications-TdLR3OVb.js"),
+	Password: () => import("./assets/Password-CniyUb_B.js"),
+	Receipt: () => import("./assets/Receipt-Bx8kAAEZ.js"),
+	Payout: () => import("./assets/Payout-CnTlJy58.js"),
+	Transactions: () => import("./assets/Transactions-BPJH1HJS.js"),
+	Gamification: () => import("./assets/Gamification-Cy0dQHlQ.js"),
+	RecyclerHome: () => import("./assets/Home-BLW_6cjK.js"),
+	RecyclerFacility: () => import("./assets/Facility-DnB5UqrL.js"),
+	RecyclerReviews: () => import("./assets/Reviews-DDAnzW8C.js"),
+	RecyclerPackages: () => import("./assets/Packages-Y82ZTIg5.js"),
+	Requests: () => import("./assets/Requests-yh1tRror.js"),
+	Catalog: () => import("./assets/Catalog-CzXDo9MZ.js"),
+	RecyclerReceipt: () => import("./assets/Receipt-D9lr2swQ.js"),
+	StaffHome: () => import("./assets/Home-BU0zZHKj.js"),
+	AiReview: () => import("./assets/AiReview-xDpVWgGh.js"),
+	Dataset: () => import("./assets/Dataset-DU_p0qwi.js"),
+	Applications: () => import("./assets/Applications-C0-_25_D.js"),
+	Complaints: () => import("./assets/Complaints-DX68K_mC.js"),
+	Accounts: () => import("./assets/Accounts-CKQqGoQW.js"),
+	BlogEditor: () => import("./assets/BlogEditor-azfoleQm.js"),
+	EcoFacts: () => import("./assets/EcoFacts-QUEYHe6D.js"),
+	Gifts: () => import("./assets/Gifts-BxNpS46H.js"),
+	AdminHome: () => import("./assets/Home-21viADS3.js"),
+	Reports: () => import("./assets/Reports-CllUwPHL.js"),
+	StaffAccounts: () => import("./assets/StaffAccounts-LXEHawuk.js"),
+	Permissions: () => import("./assets/Permissions-BamsrBud.js"),
+	BlogReview: () => import("./assets/BlogReview-BIqrbtLL.js"),
+	Categories: () => import("./assets/Categories-UafuT0k-.js"),
+	Policy: () => import("./assets/Policy-TJXZp2rt.js"),
+	GamificationConfig: () => import("./assets/Gamification-LRs5qv0v.js"),
+	LeaderboardConfig: () => import("./assets/Leaderboard-B_NL3uwR.js"),
+	Fees: () => import("./assets/Fees-toQcNsB3.js"),
+	Reconciliation: () => import("./assets/Reconciliation-CxAduWlx.js"),
+	AccountProfile: () => import("./assets/AccountProfile-D_uCfMnc.js"),
+	AccountPassword: () => import("./assets/AccountPassword-B612x6JQ.js")
 };
 var PAGES = Object.fromEntries(Object.keys(loaders).map((name) => [name, lazy(loaders[name])]));
 function preloadPages() {
@@ -2329,6 +2363,13 @@ function AppRoutes() {
 					/* @__PURE__ */ jsx(Route, {
 						path: "map",
 						element: /* @__PURE__ */ jsx(MapPage, {})
+					}),
+					/* @__PURE__ */ jsx(Route, {
+						path: "partners",
+						element: /* @__PURE__ */ jsx(Navigate, {
+							to: "/map",
+							replace: true
+						})
 					}),
 					/* @__PURE__ */ jsx(Route, {
 						path: "feedback",

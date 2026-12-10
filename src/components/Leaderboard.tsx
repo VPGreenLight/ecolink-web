@@ -129,13 +129,13 @@ export default function Leaderboard() {
                 {daysLeft !== null ? ` (Còn ${daysLeft} ngày)` : ""}
               </span>
               <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-[#f8d778]">
-                Giải Top 1: +{fmt(cycle.top1BonusPoints)}đ
+                Giải Top 1: +{fmt(cycle.top1BonusPoints)} điểm
               </span>
               <span className="rounded-full bg-white/12 px-2.5 py-0.5 font-semibold text-white">
-                Top 2: +{fmt(cycle.top2BonusPoints)}đ
+                Top 2: +{fmt(cycle.top2BonusPoints)} điểm
               </span>
               <span className="rounded-full bg-white/12 px-2.5 py-0.5 font-semibold text-white">
-                Top 3: +{fmt(cycle.top3BonusPoints)}đ
+                Top 3: +{fmt(cycle.top3BonusPoints)} điểm
               </span>
             </div>
           )}
@@ -306,7 +306,7 @@ export default function Leaderboard() {
                         <RoleBadge role={w.role} />
                       </div>
                       <span className="shrink-0 font-bold tabular-nums text-brand">
-                        +{fmt(w.bonusPointsAwarded)}đ
+                        +{fmt(w.bonusPointsAwarded)} điểm
                       </span>
                     </li>
                   ))}
@@ -409,7 +409,7 @@ function PodiumCard({
       </p>
       {typeof bonusPoints === "number" && bonusPoints > 0 && (
         <span className="mt-1 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 border border-amber-200">
-          Thưởng +{fmt(bonusPoints)}đ
+          Thưởng +{fmt(bonusPoints)} điểm
         </span>
       )}
     </li>
@@ -438,6 +438,7 @@ function LaurelIcon({ className = "size-4" }: { className?: string }) {
 
 function initials(name: string) {
   return name
+    .replace(/\([^)]*\)/g, " ")
     .trim()
     .split(/\s+/)
     .filter(Boolean)

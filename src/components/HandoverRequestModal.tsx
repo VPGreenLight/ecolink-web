@@ -94,8 +94,16 @@ export default function HandoverRequestModal({
       : WASTES.map((w) => ({ id: w.id, name: w.name, price: w.price }))
 
   const defaultWasteId = availableWastes[0]?.id ?? "pet"
+  const normalizedInitialWaste = (() => {
+    const requestedId = initialWaste.trim().toLowerCase()
+    const categoryId = WASTE_TO_CAT[requestedId] ?? requestedId
+    if (availableWastes.some((waste) => waste.id === requestedId)) return requestedId
+    if (availableWastes.some((waste) => waste.id === categoryId)) return categoryId
+    const fallbackWaste = WASTES.find((waste) => WASTE_TO_CAT[waste.id] === categoryId)
+    return fallbackWaste?.id ?? defaultWasteId
+  })()
   const [rows, setRows] = useState<Array<{ wasteId: string; kg: number }>>(() => [
-    { wasteId: initialWaste || defaultWasteId, kg: 3 },
+    { wasteId: normalizedInitialWaste, kg: 3 },
   ])
   const [appointmentDate, setAppointmentDate] = useState<string>(
     () => getDefaultAppointmentDateAndSlot().dateIso,
@@ -135,10 +143,10 @@ export default function HandoverRequestModal({
     if (!open) return
     setErr("")
     setPartnerLocked(Boolean(lockPartner && (initialPartnerId || initialPartnerName)))
-    setRows([{ wasteId: initialWaste || defaultWasteId, kg: 3 }])
+    setRows([{ wasteId: normalizedInitialWaste, kg: 3 }])
     if (initialPartnerId) setSelectedPartnerId(initialPartnerId)
     if (initialPartnerName) setSelectedPartnerName(initialPartnerName)
-  }, [open, lockPartner, initialPartnerId, initialPartnerName, initialWaste, defaultWasteId])
+  }, [open, lockPartner, initialPartnerId, initialPartnerName, normalizedInitialWaste])
 
   useEffect(() => {
     if (availableWastes.length === 0) return
@@ -201,7 +209,10 @@ export default function HandoverRequestModal({
     setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)))
   }
 
-  const grossEstimate = rows.reduce((sum, r) => sum + r.kg * partnerPriceOf(r.wasteId), 0)
+  const grossEstimate = rows.reduce(
+    (sum, r) => sum + Math.max(0, r.kg) * partnerPriceOf(r.wasteId),
+    0,
+  )
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

@@ -90,6 +90,7 @@ export function AppRoutes() {
           <Route path="leaderboard" element={<LeaderboardPage />} />
           <Route path="scanner" element={<Scanner />} />
           <Route path="map" element={<MapPage />} />
+          <Route path="partners" element={<Navigate to="/map" replace />} />
           <Route path="feedback" element={<Feedback />} />
           {/* U-02 hướng dẫn phân loại · U-03 tra cứu loại rác · U-04 báo AI sai */}
           <Route path="guidance" element={<Guidance />} />
