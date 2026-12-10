@@ -52,7 +52,7 @@ Desktop.ini
 AGENTS.md
 CLAUDE.md
 GEMINI.md
-
+.ua/
 # --- KHÔNG ignore public/assets ---
 # logo, ảnh món quà và video trong đó được code trỏ tới trực tiếp bằng đường
 # dẫn, không commit thì clone về là trang vỡ ảnh. Tổng cả thư mục ~4.5MB.
