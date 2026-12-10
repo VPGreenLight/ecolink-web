@@ -153,12 +153,16 @@ export type ComplaintResolutionOutcomeCode =
   | "CancelDisputedOrder"
   | "Dismissed"
 
+export type ComplaintStageCode = "BeforeReceipt" | "BeforeConfirm" | "AfterConfirm"
+
 export interface ComplaintSummaryDto {
   complaintId: string
   complaintCode: string
   requestId: string
   requestCode: string
   handoverStatus: string
+  complaintStage?: ComplaintStageCode | string
+  wasReceiptConfirmedBeforeComplaint?: boolean
   receiptId?: string | null
   receiptCode?: string | null
   complainantId: string

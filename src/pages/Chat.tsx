@@ -3319,6 +3319,17 @@ export default function Chat() {
                   )}
                 </div>
 
+                {currentOrderId &&
+                  !isRecycler &&
+                  (statusLower === "accepted" || statusLower === "scheduled") && (
+                    <Link
+                      to={`/feedback?orderId=${encodeURIComponent(currentOrderId)}`}
+                      className="inline-flex min-h-9 items-center text-xs font-semibold text-muted hover:text-brand-deep hover:underline"
+                    >
+                      Khiếu nại sự cố
+                    </Link>
+                  )}
+
                 {/* Danh sách tất cả các đơn trong cùng phòng chat */}
                 {activePartnerGroup && activePartnerGroup.orders.length > 0 && (
                   <div className="space-y-2 rounded-xl border border-line bg-surface-2/60 p-3">

@@ -38,6 +38,22 @@ const COMPLAINT_CATEGORIES: { value: ComplaintCategoryCode; label: string }[] = 
   { value: "Misconduct", label: "Thái độ / vi phạm quy trình" },
   { value: "Other", label: "Vấn đề khác" },
 ]
+const BEFORE_RECEIPT_CATEGORIES: ComplaintCategoryCode[] = ["NoShow", "Misconduct", "Other"]
+
+function complaintStageForOrder(order?: SyncedHandoverOrder): "BeforeReceipt" | "BeforeConfirm" | "AfterConfirm" | null {
+  if (!order || order.fromBackend === false) return null
+  const rawStatus = (order.rawStatus ?? "").toLowerCase()
+  if (rawStatus === "accepted" || rawStatus === "scheduled" || order.status === "accepted") return "BeforeReceipt"
+  if (rawStatus === "awaitingconfirmation" || rawStatus === "awaiting_confirmation" || order.status === "collected") return "BeforeConfirm"
+  if (rawStatus === "completed" || order.status === "done") return "AfterConfirm"
+  return null
+}
+
+const COMPLAINT_STAGE_LABEL: Record<"BeforeReceipt" | "BeforeConfirm" | "AfterConfirm", string> = {
+  BeforeReceipt: "Trước biên nhận",
+  BeforeConfirm: "Trước xác nhận biên nhận",
+  AfterConfirm: "Sau xác nhận · bảo hành 7 ngày",
+}
 
 const COMPLAINT_STATUS_LABEL: Record<string, string> = {
   Open: "Mới tiếp nhận",
@@ -85,7 +101,7 @@ function getErrMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
-/** G-03 / U-10 / U-11 Khiếu nại giao dịch (User ↔ Recycler sau hoàn tất biên nhận)
+/** G-03 / U-10 / U-11 Khiếu nại giao dịch theo ba giai đoạn (User ↔ Recycler)
  *  & Đánh giá / Góp ý (chỉ dành cho Người dân sau hoàn tất, 1 đánh giá / đơn;
  *  xóa đánh giá cũ để được phép gửi lại đánh giá mới). */
 export default function Feedback() {
@@ -121,6 +137,7 @@ export default function Feedback() {
 
   // Dữ liệu thực từ Backend
   const [completedOrders, setCompletedOrders] = useState<SyncedHandoverOrder[]>([])
+  const [complaintOrders, setComplaintOrders] = useState<SyncedHandoverOrder[]>([])
   const [myComplaints, setMyComplaints] = useState<ComplaintSummaryDto[]>([])
   const [myReviews, setMyReviews] = useState<TransactionReviewDto[]>([])
   const [loadingData, setLoadingData] = useState(false)
@@ -155,6 +172,7 @@ export default function Feedback() {
   const loadWorkspaceData = useCallback(async () => {
     if (isSsrSmokeTest() || !liveAuth || !isParticipant) {
       setCompletedOrders([])
+      setComplaintOrders([])
       setMyComplaints([])
       setMyReviews([])
       return
@@ -172,25 +190,46 @@ export default function Feedback() {
       const completed = ordersRes.orders.filter(
         (o) => o.fromBackend !== false && (o.status === "done" || o.rawStatus === "Completed"),
       )
+      const eligibleComplaints = ordersRes.orders.filter((o) => complaintStageForOrder(o) !== null)
       setCompletedOrders(completed)
+      setComplaintOrders(eligibleComplaints)
       setMyComplaints(complaintsRes.data?.items ?? [])
       setMyReviews((reviewsRes?.data?.items ?? []).filter((r) => r.status !== "Deleted"))
 
-      if (initialOrderParam && completed.some((o) => o.id === initialOrderParam)) {
+      if (initialOrderParam && eligibleComplaints.some((o) => o.id === initialOrderParam)) {
         setComplaintOrderId((prev) => prev || initialOrderParam)
+      }
+      if (initialOrderParam && completed.some((o) => o.id === initialOrderParam)) {
         if (isUser) setReviewOrderId((prev) => prev || initialOrderParam)
       }
     } catch (err) {
       setLoadErr(
         getErrMessage(
           err,
-          "Không tải được danh sách đơn bàn giao hoàn tất, khiếu nại và đánh giá từ máy chủ.",
+          "Không tải được danh sách đơn bàn giao, khiếu nại và đánh giá từ máy chủ.",
         ),
       )
     } finally {
       setLoadingData(false)
     }
   }, [initialOrderParam, isParticipant, isRecycler, isUser, liveAuth])
+
+  const selectedComplaintOrder = complaintOrders.find((o) => o.id === complaintOrderId)
+  const selectedComplaintStage = complaintStageForOrder(selectedComplaintOrder)
+  const complaintCategoryOptions = useMemo(
+    () => COMPLAINT_CATEGORIES.filter((item) =>
+      selectedComplaintStage === "BeforeReceipt"
+        ? BEFORE_RECEIPT_CATEGORIES.includes(item.value)
+        : selectedComplaintStage !== null,
+    ),
+    [selectedComplaintStage],
+  )
+
+  useEffect(() => {
+    if (complaintCategoryOptions.length > 0 && !complaintCategoryOptions.some((item) => item.value === complaintCategory)) {
+      setComplaintCategory(complaintCategoryOptions[0].value)
+    }
+  }, [complaintCategory, complaintCategoryOptions])
 
   useEffect(() => {
     void loadWorkspaceData()
@@ -276,7 +315,11 @@ export default function Feedback() {
       return
     }
     if (!complaintOrderId.trim()) {
-      setComplaintErr("Vui lòng chọn đơn bàn giao đã xác nhận hoàn tất biên nhận để khiếu nại.")
+      setComplaintErr("Vui lòng chọn đơn bàn giao đủ điều kiện khiếu nại.")
+      return
+    }
+    if (!selectedComplaintStage || !complaintCategoryOptions.some((item) => item.value === complaintCategory)) {
+      setComplaintErr("Danh mục khiếu nại chưa hợp lệ với giai đoạn của đơn đã chọn.")
       return
     }
     if (activeComplaintOrderIds.has(complaintOrderId)) {
@@ -322,7 +365,7 @@ export default function Feedback() {
 
       const code = res.data?.complaintCode || "mới"
       setComplaintOk(
-        `Đã tiếp nhận khiếu nại ${code}. Đội ngũ Trọng tài sẽ đối chiếu biên nhận và phản hồi sớm.`,
+        `Đã tiếp nhận khiếu nại ${code}. Đội ngũ Trọng tài sẽ đối chiếu thông tin và chứng cứ của giao dịch.`,
       )
       setDesc("")
       for (const p of photos) URL.revokeObjectURL(p.previewUrl)
@@ -417,8 +460,8 @@ export default function Feedback() {
         title="Khiếu nại và góp ý"
         body={
           isRecycler
-            ? "Cơ sở thu mua có thể gửi khiếu nại hai chiều trong 7 ngày đối với các đơn bàn giao đã xác nhận hoàn tất biên nhận."
-            : "Người dân và Cơ sở thu mua có thể khiếu nại hai chiều sau khi xác nhận hoàn tất biên nhận; riêng Người dân được gửi 1 đánh giá / góp ý mỗi đơn hoàn tất (xóa đánh giá cũ để gửi lại)."
+            ? "Cơ sở thu mua có thể khiếu nại sự cố lịch hẹn, biên nhận chưa xác nhận hoặc giao dịch đã hoàn tất theo từng giai đoạn."
+            : "Người dân và Cơ sở thu mua có thể khiếu nại trước biên nhận, trước xác nhận cân hoặc trong 7 ngày sau khi xác nhận; riêng Người dân có thể đánh giá đơn đã hoàn tất."
         }
       />
 
@@ -484,15 +527,14 @@ export default function Feedback() {
             <section className="card flex flex-col gap-5 p-6">
               <div>
                 <h2 className="font-display text-xl font-bold text-ink">
-                  Gửi khiếu nại giao dịch (sau xác nhận biên nhận)
+                  Gửi khiếu nại giao dịch
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-muted">
-                  Áp dụng hai chiều cho Người dân và Cơ sở thu mua trong vòng 7 ngày sau khi biên
-                  nhận hoàn tất (Completed).
+                  Chọn đúng giai đoạn: trước biên nhận chỉ nhận khiếu nại bùng hẹn / vi phạm; trước xác nhận nhận mọi danh mục; sau xác nhận áp dụng trong 7 ngày.
                   {!isRecycler && (
                     <>
                       {" "}
-                      Nếu Người dân đang ở bước xác nhận cân đo và phát hiện sai số, vui lòng dùng nút{" "}
+                      Nếu khiếu nại sai lệch cân khi đang xem biên nhận, bạn cũng có thể gửi nhanh bằng nút{" "}
                       <b>Sai rồi, tôi muốn khiếu nại</b> ngay tại{" "}
                       <Link to="/user/receipt" className="font-semibold text-brand-deep underline">
                         trang Biên nhận
@@ -517,7 +559,7 @@ export default function Feedback() {
 
                 <div>
                   <label className="block text-sm font-semibold text-ink" htmlFor="complaint-order">
-                    Đơn bàn giao đã hoàn tất <RequiredMark />
+                    Đơn bàn giao cần khiếu nại <RequiredMark />
                   </label>
                   <select
                     id="complaint-order"
@@ -531,23 +573,31 @@ export default function Feedback() {
                   >
                     <option value="">
                       {loadingData
-                        ? "Đang tải đơn bàn giao đã hoàn tất..."
-                        : completedOrders.length === 0
-                          ? "Chưa có đơn bàn giao nào đã xác nhận hoàn tất"
-                          : "-- Chọn đơn bàn giao đã hoàn tất --"}
+                        ? "Đang tải đơn bàn giao đủ điều kiện..."
+                        : complaintOrders.length === 0
+                          ? "Chưa có đơn bàn giao đủ điều kiện khiếu nại"
+                          : "-- Chọn đơn bàn giao --"}
                     </option>
-                    {completedOrders.map((o) => {
+                    {complaintOrders.map((o) => {
                       const hasOpenComplaint = activeComplaintOrderIds.has(o.id)
                       const counterparty = isRecycler ? o.citizenName || o.address : o.recycler
+                      const stage = complaintStageForOrder(o)!
                       return (
-                        <option key={o.id} value={o.id}>
-                          {o.displayCode} · {counterparty} ({o.date} · {o.slot})
+                        <option key={o.id} value={o.id} disabled={hasOpenComplaint}>
+                          {o.displayCode} · {counterparty} · {COMPLAINT_STAGE_LABEL[stage]} ({o.date} · {o.slot})
                           {hasOpenComplaint ? " — Đang có khiếu nại mở" : ""}
                         </option>
                       )
                     })}
                   </select>
                 </div>
+
+                {selectedComplaintStage && (
+                  <p className="rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-sm leading-6 text-body">
+                    Giai đoạn: <b className="text-brand-deep">{COMPLAINT_STAGE_LABEL[selectedComplaintStage]}</b>
+                    {selectedComplaintStage === "BeforeReceipt" && " · Chỉ chọn Bùng hẹn, Thái độ / vi phạm hoặc Vấn đề khác."}
+                  </p>
+                )}
 
                 <div>
                   <label className="block text-sm font-semibold text-ink" htmlFor="complaint-category">
@@ -562,7 +612,7 @@ export default function Feedback() {
                       setComplaintErr("")
                     }}
                   >
-                    {COMPLAINT_CATEGORIES.map((item) => (
+                    {complaintCategoryOptions.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label}
                       </option>
@@ -588,7 +638,7 @@ export default function Feedback() {
                       setDesc(e.target.value)
                       setComplaintErr("")
                     }}
-                    placeholder="Mô tả rõ vấn đề sai lệch số cân, thanh toán hoặc thái độ phát sinh sau khi xác nhận biên nhận..."
+                    placeholder="Mô tả rõ sự cố bùng hẹn, sai lệch cân, thanh toán hoặc hành vi phát sinh trong giao dịch..."
                   />
                 </div>
 
@@ -870,6 +920,9 @@ export default function Feedback() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold text-ink">
                             {c.complaintCode}
+                          </span>
+                          <span className="rounded-full border border-brand/20 bg-brand/5 px-2 py-0.5 text-[11px] font-semibold text-brand-deep">
+                            {COMPLAINT_STAGE_LABEL[c.complaintStage as keyof typeof COMPLAINT_STAGE_LABEL] ?? (c.wasReceiptConfirmedBeforeComplaint ? COMPLAINT_STAGE_LABEL.AfterConfirm : "Giai đoạn khiếu nại")}
                           </span>
                           <span className="font-mono text-xs text-muted">{c.requestCode}</span>
                           <span className="text-xs font-semibold text-body">

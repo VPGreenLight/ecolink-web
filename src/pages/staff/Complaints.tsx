@@ -19,6 +19,12 @@ import {
   type StaffComplaintDossierDto,
   type TransactionReviewDto,
 } from "@/lib/reviewComplaintApi"
+
+const COMPLAINT_STAGE_LABELS: Record<string, string> = {
+  BeforeReceipt: "Trước biên nhận",
+  BeforeConfirm: "Trước xác nhận cân",
+  AfterConfirm: "Sau xác nhận · bảo hành 7 ngày",
+}
 import { getAccessToken, hasLiveBackendAuth } from "@/lib/session"
 
 const OUTCOME_OPTIONS: ComplaintResolutionOutcomeCode[] = [
@@ -145,7 +151,7 @@ export default function Complaints() {
         setResolutionNote(res.data.complaint.resolutionNote ?? "")
         setOutcome(
           (res.data.complaint.resolutionOutcome as ComplaintResolutionOutcomeCode) ||
-            "ConfirmReceiptAsIs",
+            (res.data.receipt ? "ConfirmReceiptAsIs" : "UpholdComplainant"),
         )
         setIssueWarning(false)
         setWarningReason("")
@@ -375,6 +381,16 @@ export default function Complaints() {
                       <p className="mt-0.5 text-xs text-muted">
                         Nhóm lỗi: {COMPLAINT_CATEGORY_LABELS[dossier.complaint.category] || dossier.complaint.category} · Trạng thái đơn: {dossier.handoverStatus}
                       </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="inline-flex rounded-full border border-brand/25 bg-brand/10 px-3 py-1 text-xs font-bold text-brand-deep">
+                          {COMPLAINT_STAGE_LABELS[dossier.complaint.complaintStage ?? ""] ?? (dossier.complaint.wasReceiptConfirmedBeforeComplaint ? COMPLAINT_STAGE_LABELS.AfterConfirm : "Chưa rõ giai đoạn")}
+                        </span>
+                        {dossier.complaint.wasReceiptConfirmedBeforeComplaint !== undefined && (
+                          <span className="text-xs text-muted">
+                            {dossier.complaint.wasReceiptConfirmedBeforeComplaint ? "Biên nhận đã xác nhận trước khi gửi phiếu" : "Biên nhận chưa xác nhận khi gửi phiếu"}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -487,7 +503,11 @@ export default function Complaints() {
                           }}
                           className="input h-10"
                         >
-                          {OUTCOME_OPTIONS.map((opt) => (
+                          {OUTCOME_OPTIONS.filter(
+                            (opt) =>
+                              dossier.receipt ||
+                              (opt !== "ConfirmReceiptAsIs" && opt !== "CompensateUser"),
+                          ).map((opt) => (
                             <option key={opt} value={opt}>
                               {opt} — {COMPLAINT_OUTCOME_LABELS[opt]}
                             </option>
@@ -595,6 +615,11 @@ export default function Complaints() {
                           >
                             {c.status}
                           </Status>
+                          {c.complaintStage && (
+                            <span className="chip bg-surface-2 text-[11px] text-body">
+                              {COMPLAINT_STAGE_LABELS[c.complaintStage] ?? c.complaintStage}
+                            </span>
+                          )}
                           <span className="chip bg-surface-2 text-[11px] text-body">
                             {COMPLAINT_CATEGORY_LABELS[c.category] || c.category}
                           </span>

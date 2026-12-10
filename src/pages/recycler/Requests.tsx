@@ -42,6 +42,12 @@ const ALL_COMPLAINT_CATEGORIES: ComplaintCategoryCode[] = [
   "Misconduct",
   "Other",
 ]
+const BEFORE_RECEIPT_CATEGORIES: ComplaintCategoryCode[] = ["NoShow", "Misconduct", "Other"]
+const COMPLAINT_STAGE_LABELS = {
+  BeforeReceipt: "Trước biên nhận",
+  BeforeConfirm: "Trước xác nhận biên nhận",
+  AfterConfirm: "Sau xác nhận · 7 ngày",
+} as const
 const COMPLAINT_STATUS_LABELS: Record<string, string> = {
   Open: "Chờ tiếp nhận",
   Investigating: "Đang xử lý",
@@ -57,6 +63,15 @@ type IncomingView = HandoverItem & {
   pickupLat?: number
   pickupLng?: number
   fromBackend?: boolean
+}
+
+function complaintStageForHandover(order: IncomingView): keyof typeof COMPLAINT_STAGE_LABELS | null {
+  if (!order.fromBackend) return null
+  const rawStatus = (order.rawStatus ?? "").toLowerCase()
+  if (rawStatus === "accepted" || rawStatus === "scheduled" || order.status === "accepted") return "BeforeReceipt"
+  if (rawStatus === "awaitingconfirmation" || rawStatus === "awaiting_confirmation" || order.status === "collected") return "BeforeConfirm"
+  if (rawStatus === "completed" || order.status === "done") return "AfterConfirm"
+  return null
 }
 
 const DEFAULT_OFFLINE_INCOMING: IncomingView[] = INCOMING.map((item) => ({
@@ -254,16 +269,26 @@ export default function Requests() {
     setCmpFiles(picked)
   }
 
+  const openComplaintForm = (order: IncomingView) => {
+    const stage = complaintStageForHandover(order)
+    if (!stage) return
+    setComplaintOrder(order)
+    setCmpCategory(stage === "BeforeReceipt" ? BEFORE_RECEIPT_CATEGORIES[0] : ALL_COMPLAINT_CATEGORIES[0])
+    setCmpDesc("")
+    setCmpFiles([])
+    setCmpErr("")
+  }
+
   const submitRecyclerComplaint = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!complaintOrder || cmpBusy) return
     setCmpErr("")
     setFlash("")
 
-    if (complaintOrder.status !== "done") {
-      setCmpErr(
-        "Chỉ được gửi khiếu nại giao dịch sau khi biên nhận bàn giao đã xác nhận hoàn tất.",
-      )
+    const stage = complaintStageForHandover(complaintOrder)
+    const availableCategories = stage === "BeforeReceipt" ? BEFORE_RECEIPT_CATEGORIES : ALL_COMPLAINT_CATEGORIES
+    if (!stage || !availableCategories.includes(cmpCategory)) {
+      setCmpErr("Đơn hoặc danh mục khiếu nại không phù hợp với giai đoạn hiện tại.")
       return
     }
     const cleanDesc = cmpDesc.trim()
@@ -535,12 +560,21 @@ export default function Requests() {
                         Xem biên nhận
                       </Link>
                     ) : h.status === "collected" ? (
-                      <Link
-                        to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
-                        className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:text-brand-deep"
-                      >
-                        Xem biên nhận
-                      </Link>
+                      <>
+                        <Link
+                          to={`/recycler/receipt?orderId=${encodeURIComponent(h.id)}`}
+                          className="inline-flex min-h-9 items-center text-sm font-semibold text-brand hover:text-brand-deep"
+                        >
+                          Xem biên nhận
+                        </Link>
+                        {myComplaints.some((c) => c.requestId === h.id && (c.status === "Open" || c.status === "Investigating")) ? (
+                          <span className="text-sm text-muted">· Đang có khiếu nại</span>
+                        ) : (
+                          <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline">
+                            Khiếu nại trước xác nhận
+                          </button>
+                        )}
+                      </>
                     ) : h.status === "accepted" ? (
                       <>
                         <Link
@@ -565,6 +599,14 @@ export default function Requests() {
                         >
                           Huỷ lịch
                         </button>
+                        <span className="text-muted">·</span>
+                        {myComplaints.some((c) => c.requestId === h.id && (c.status === "Open" || c.status === "Investigating")) ? (
+                          <span className="inline-flex min-h-9 items-center text-sm text-muted">Đang có khiếu nại</span>
+                        ) : (
+                          <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline">
+                            Khiếu nại NoShow
+                          </button>
+                        )}
                       </>
                     ) : h.fromBackend && h.status === "done" ? (
                       <>
@@ -586,13 +628,7 @@ export default function Requests() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              setComplaintOrder(h)
-                              setCmpCategory("ScaleDiscrepancy")
-                              setCmpDesc("")
-                              setCmpFiles([])
-                              setCmpErr("")
-                            }}
+                            onClick={() => openComplaintForm(h)}
                             className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline"
                           >
                             Khiếu nại giao dịch
@@ -648,6 +684,13 @@ export default function Requests() {
                         >
                           Xem biên nhận
                         </Link>
+                        {myComplaints.some((c) => c.requestId === h.id && (c.status === "Open" || c.status === "Investigating")) ? (
+                          <Status tone="wait">Đang có khiếu nại</Status>
+                        ) : (
+                          <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline">
+                            Khiếu nại
+                          </button>
+                        )}
                       </div>
                     ) : h.status === "accepted" ? (
                       <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
@@ -673,6 +716,13 @@ export default function Requests() {
                         >
                           Huỷ lịch
                         </button>
+                        {myComplaints.some((c) => c.requestId === h.id && (c.status === "Open" || c.status === "Investigating")) ? (
+                          <Status tone="wait">Đang có khiếu nại</Status>
+                        ) : (
+                          <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline">
+                            Khiếu nại NoShow
+                          </button>
+                        )}
                       </div>
                     ) : h.fromBackend && h.status === "done" ? (
                       <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
@@ -694,13 +744,7 @@ export default function Requests() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              setComplaintOrder(h)
-                              setCmpCategory("ScaleDiscrepancy")
-                              setCmpDesc("")
-                              setCmpFiles([])
-                              setCmpErr("")
-                            }}
+                            onClick={() => openComplaintForm(h)}
                             className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline"
                           >
                             Khiếu nại giao dịch
@@ -820,9 +864,13 @@ export default function Requests() {
           </div>
 
           <p className="rounded-lg border border-line-soft bg-surface-2 px-3 py-2 text-sm leading-6 text-muted">
-            Ràng buộc BR-DSP-01/02: chỉ khiếu nại hai chiều trong vòng 7 ngày sau khi biên nhận bàn
-            giao đã xác nhận hoàn tất, tối đa 1 phiếu đang xử lý trên mỗi đơn và mô tả 15–2000 ký
-            tự.
+            <b className="text-ink">{COMPLAINT_STAGE_LABELS[complaintStageForHandover(complaintOrder)!]}</b>
+            {complaintStageForHandover(complaintOrder) === "BeforeReceipt"
+              ? " · Chỉ nhận NoShow, Thái độ / vi phạm hoặc Vấn đề khác."
+              : complaintStageForHandover(complaintOrder) === "BeforeConfirm"
+                ? " · Có thể gửi mọi danh mục khi biên nhận chưa được xác nhận."
+                : " · Có thể gửi mọi danh mục trong 7 ngày sau xác nhận."}{" "}
+            Tối đa 1 phiếu đang xử lý trên mỗi đơn; mô tả dài 15–2000 ký tự.
           </p>
 
           <label className="flex flex-col gap-1.5 text-sm font-semibold text-ink">
@@ -838,7 +886,7 @@ export default function Requests() {
               }}
               className="input min-h-11 text-base sm:text-[15px]"
             >
-              {ALL_COMPLAINT_CATEGORIES.map((cat) => (
+              {(complaintStageForHandover(complaintOrder) === "BeforeReceipt" ? BEFORE_RECEIPT_CATEGORIES : ALL_COMPLAINT_CATEGORIES).map((cat) => (
                 <option key={cat} value={cat}>
                   {COMPLAINT_CATEGORY_LABELS[cat]}
                 </option>
