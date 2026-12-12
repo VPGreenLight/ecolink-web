@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
 import { PageHead, RequiredMark, Status } from "@/components/Portal"
+import YoloBBoxCanvas, { type YoloBoxNorm } from "@/components/YoloBBoxCanvas"
 import { AI_CASES } from "@/data/ops"
 import { useDebouncedValue } from "@/hooks/useDebouncedValue"
 import { ApiError } from "@/lib/api"
@@ -26,6 +27,16 @@ function formatNormalizedYoloFromDetected(
   imgW: number,
   imgH: number,
 ): string | null {
+  const box = parseDetectedYoloBox(obj, imgW, imgH)
+  if (!box) return null
+  return `${box.xCenter} ${box.yCenter} ${box.width} ${box.height}`
+}
+
+function parseDetectedYoloBox(
+  obj: DetectedWasteObjectDto,
+  imgW: number,
+  imgH: number,
+): YoloBoxNorm | null {
   if (!Array.isArray(obj.bbox) || obj.bbox.length < 4 || imgW <= 0 || imgH <= 0) return null
   const [x1, y1, x2, y2] = obj.bbox
   if (![x1, y1, x2, y2].every(Number.isFinite)) return null
@@ -36,7 +47,24 @@ function formatNormalizedYoloFromDetected(
   const h = isAlreadyNorm ? y2 - y1 : (y2 - y1) / imgH
   if (w <= 0 || h <= 0) return null
   const clamp = (v: number) => Math.min(1, Math.max(0.0001, Number(v.toFixed(4))))
-  return `${clamp(xc)} ${clamp(yc)} ${clamp(w)} ${clamp(h)}`
+  return { xCenter: clamp(xc), yCenter: clamp(yc), width: clamp(w), height: clamp(h) }
+}
+
+function parseYoloBoxString(raw: string): YoloBoxNorm | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parts = trimmed.split(/[\s,;]+/).map((n) => Number(n))
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return null
+  const [xCenter, yCenter, width, height] = parts
+  if (xCenter < 0 || xCenter > 1 || yCenter < 0 || yCenter > 1 || width <= 0 || width > 1 || height <= 0 || height > 1) {
+    return null
+  }
+  return { xCenter, yCenter, width, height }
+}
+
+function formatYoloBoxString(box: YoloBoxNorm | null): string {
+  if (!box) return ""
+  return `${box.xCenter} ${box.yCenter} ${box.width} ${box.height}`
 }
 
 type TabMode = "feedback" | "labeling"
@@ -258,6 +286,14 @@ export default function AiReview() {
         if (res.data.existingYoloAnnotations?.length > 0) {
           const box = res.data.existingYoloAnnotations[0]
           setYoloBoxText(`${box.xCenter} ${box.yCenter} ${box.width} ${box.height}`)
+        } else if (res.data.detectedObjectsSnapshot?.length > 0) {
+          const primary =
+            res.data.detectedObjectsSnapshot.find((o) => o.isPrimary) ??
+            res.data.detectedObjectsSnapshot[0]
+          const norm = primary
+            ? formatNormalizedYoloFromDetected(primary, res.data.imageWidth, res.data.imageHeight)
+            : null
+          if (norm) setYoloBoxText(norm)
         }
       })
       .catch(() => {})
@@ -304,7 +340,7 @@ export default function AiReview() {
       return
     }
     if (decision === "Reject" && reviewNote.trim().length < 5) {
-      setErrFb("Khi bác bỏ ảnh (Reject), vui lòng nhập lý do tối thiểu 5 ký tự (BR-CLS-06).")
+      setErrFb("Khi bác bỏ ảnh, vui lòng nhập lý do tối thiểu 5 ký tự.")
       return
     }
     if (reviewNote.trim().length > 500) {
@@ -342,7 +378,7 @@ export default function AiReview() {
         yoloAnnotations,
       })
 
-      setFlashFb(res.message || "Đã cập nhật thẩm định thành công (MSG-CLS-07).")
+      setFlashFb(res.message || "Đã cập nhật thẩm định thành công.")
       await Promise.all([loadFeedbackQueue(statusFilter), loadLabelQueue(labelFilter)])
     } catch (err) {
       setErrFb(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Không thể cập nhật thẩm định.")
@@ -372,7 +408,7 @@ export default function AiReview() {
         qualityNote: singleQualityNote.trim() || undefined,
         yoloAnnotations,
       })
-      setFlashLabel(res.message || "Đã lưu nhãn chuẩn Ground-Truth (MSG-CLS-07).")
+      setFlashLabel(res.message || "Đã lưu nhãn chuẩn thành công.")
       await loadLabelQueue(labelFilter)
     } catch (err) {
       setErrLabel(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Lỗi gán nhãn Ground-Truth.")
@@ -424,7 +460,7 @@ export default function AiReview() {
       <PageHead
         eyebrow="DỮ LIỆU AI"
         title="Ảnh AI nhận diện sai"
-        body="Thẩm định phản hồi người dùng (S-01), thu thập ca OOD dưới 60% và chuẩn hóa nhãn Ground-Truth / YOLO Bounding Box (S-02)."
+        body="Thẩm định phản hồi người dùng, thu thập ảnh độ tin cậy thấp và khoanh vùng gán nhãn dữ liệu huấn luyện AI."
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
@@ -441,7 +477,7 @@ export default function AiReview() {
                 : "bg-surface-2 text-body hover:text-ink"
             }`}
           >
-            Hàng đợi Báo sai S-01 ({counts.pending} chờ)
+            Hàng đợi Báo sai ({counts.pending} chờ)
           </button>
           <button
             type="button"
@@ -455,7 +491,7 @@ export default function AiReview() {
                 : "bg-surface-2 text-body hover:text-ink"
             }`}
           >
-            Kho Gán nhãn Ground-Truth S-02 ({labelItems.length})
+            Kho Gán nhãn ({labelItems.length})
           </button>
         </div>
 
@@ -476,10 +512,32 @@ export default function AiReview() {
               className="card flex flex-col gap-4 p-5"
             >
               <figure className="overflow-hidden rounded-xl border border-line bg-surface-2">
-                <img
-                  src={currentFb.imageUrl || "/assets/scanner/b7b43.png"}
+                <YoloBBoxCanvas
+                  imageUrl={currentFb.imageUrl || "/assets/scanner/b7b43.png"}
                   alt={`Ảnh ${currentFb.id} người dùng báo AI nhận sai`}
-                  className="aspect-video w-full object-cover"
+                  box={parseYoloBoxString(yoloBoxText)}
+                  onChange={(next) => setYoloBoxText(formatYoloBoxString(next))}
+                  labelText={
+                    verifiedLabel ? getCategoryMeta(verifiedLabel).shortName : undefined
+                  }
+                  aiPreviewBoxes={
+                    fbDetail?.detectedObjectsSnapshot
+                      ?.map((obj) => {
+                        const b = parseDetectedYoloBox(
+                          obj,
+                          fbDetail.imageWidth,
+                          fbDetail.imageHeight,
+                        )
+                        return b
+                          ? {
+                              label: obj.displayName || obj.label,
+                              confidence: obj.confidence,
+                              box: b,
+                            }
+                          : null
+                      })
+                      .filter((x): x is NonNullable<typeof x> => x !== null) ?? []
+                  }
                 />
                 <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-4 py-2.5 text-[13px]">
                   <span className="font-mono text-xs text-ink">
@@ -552,7 +610,7 @@ export default function AiReview() {
 
                 <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
                   <span>
-                    Nhãn chuẩn xác nhận (MasterWasteCategory)
+                    Nhãn chuẩn xác nhận
                     <RequiredMark />
                   </span>
                   <select
@@ -584,15 +642,23 @@ export default function AiReview() {
                   />
                 </label>
 
-                <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-                  Hộp bao YOLO tùy chọn (xCenter yCenter width height ∈ [0..1])
-                  <input
-                    className="input font-mono text-xs"
-                    value={yoloBoxText}
-                    onChange={(e) => setYoloBoxText(e.target.value)}
-                    placeholder="Ví dụ: 0.50 0.50 0.35 0.60"
-                  />
-                </label>
+                <div className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
+                  <span>Khung khoanh vùng trên ảnh (kéo chuột để vẽ/chỉnh)</span>
+                  <div className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-xs font-normal text-body">
+                    <span className="truncate">
+                      {yoloBoxText.trim() ? yoloBoxText : "Chưa vẽ khung (tùy chọn)"}
+                    </span>
+                    {yoloBoxText.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setYoloBoxText("")}
+                        className="shrink-0 font-sans text-xs font-semibold text-warn hover:underline"
+                      >
+                        Xóa khung
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3 border-t border-line-soft pt-4">
@@ -609,7 +675,7 @@ export default function AiReview() {
                   onClick={() => void handleReviewDecision("ApproveToQueue")}
                   className="btn-outline h-10 px-4 text-[13px] disabled:opacity-50"
                 >
-                  Chuyển kho gán nhãn S-02
+                  Chuyển sang Kho
                 </button>
                 <button
                   type="button"
@@ -617,7 +683,7 @@ export default function AiReview() {
                   onClick={() => void handleReviewDecision("Reject")}
                   className="btn-outline h-10 px-4 text-[13px] text-warn disabled:opacity-50"
                 >
-                  Bác bỏ (BR-CLS-06)
+                  Bác bỏ
                 </button>
               </div>
 
@@ -757,24 +823,28 @@ export default function AiReview() {
             {currentItem ? (
               <>
                 <figure className="overflow-hidden rounded-xl border border-line bg-surface-2">
-                  <img
-                    src={currentItem.imageUrl || "/assets/scanner/b7b43.png"}
+                  <YoloBBoxCanvas
+                    imageUrl={currentItem.imageUrl || "/assets/scanner/b7b43.png"}
                     alt={`Mẫu ${currentItem.id}`}
-                    className="aspect-video w-full object-cover"
+                    box={parseYoloBoxString(yoloBoxText)}
+                    onChange={(next) => setYoloBoxText(formatYoloBoxString(next))}
+                    labelText={
+                      singleGtLabel ? getCategoryMeta(singleGtLabel).shortName : undefined
+                    }
                   />
                   <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-4 py-2.5 text-xs">
                     <span className="font-mono text-ink">
                       Nguồn: {currentItem.sourceType} · SHA {currentItem.imageSha256.slice(0, 12)}...
                     </span>
                     <span className="text-muted">
-                      Sticky Split: {currentItem.stickySplit ?? "Chưa phân bổ"}
+                      Phân bổ tập: {currentItem.stickySplit ?? "Chưa phân bổ"}
                     </span>
                   </figcaption>
                 </figure>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-                    Nhãn Ground-Truth chuẩn
+                    Nhãn chuẩn xác nhận
                     <select
                       className="input"
                       value={singleGtLabel}
@@ -798,15 +868,23 @@ export default function AiReview() {
                   </label>
                 </div>
 
-                <label className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
-                  Tọa độ hộp bao YOLO chuẩn hóa [xCenter yCenter width height] (tùy chọn)
-                  <input
-                    className="input font-mono text-xs"
-                    value={yoloBoxText}
-                    onChange={(e) => setYoloBoxText(e.target.value)}
-                    placeholder="0.50 0.50 0.40 0.65"
-                  />
-                </label>
+                <div className="flex flex-col gap-2 text-[13px] font-semibold text-ink">
+                  <span>Khung khoanh vùng trên ảnh (kéo chuột để vẽ/chỉnh)</span>
+                  <div className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-xs font-normal text-body">
+                    <span className="truncate">
+                      {yoloBoxText.trim() ? yoloBoxText : "Chưa vẽ khung (tùy chọn)"}
+                    </span>
+                    {yoloBoxText.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setYoloBoxText("")}
+                        className="shrink-0 font-sans text-xs font-semibold text-warn hover:underline"
+                      >
+                        Xóa khung
+                      </button>
+                    )}
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-3 border-t border-line-soft pt-3">
                   <button
@@ -814,7 +892,7 @@ export default function AiReview() {
                     disabled={savingLabel}
                     className="btn-primary h-10 px-5 text-[13px] disabled:opacity-50"
                   >
-                    Xác nhận nhãn chuẩn (S-02)
+                    Xác nhận nhãn chuẩn
                   </button>
                   <button
                     type="button"
@@ -822,7 +900,7 @@ export default function AiReview() {
                     onClick={() => void handleSingleAssign(true)}
                     className="btn-outline h-10 px-4 text-[13px] text-warn disabled:opacity-50"
                   >
-                    Loại khỏi Dataset (Exclude)
+                    Loại khỏi bộ dữ liệu
                   </button>
                 </div>
               </>
