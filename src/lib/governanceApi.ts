@@ -7,7 +7,6 @@
  *  - S-07: PATCH /api/v1/staff/accounts/{userId}/lock & DELETE /api/v1/staff/accounts/{userId}
  *  - A-03: GET / POST / PUT /api/v1/admin/staff & PATCH /api/v1/admin/staff/{staffId}/status
  *  - A-04: GET /api/v1/admin/permissions/catalog & GET/PUT /api/v1/admin/staff/{staffId}/permissions
- *  - S-11: POST /api/v1/staff/attendance/check-in, /check-out, GET /me & GET /api/v1/admin/staff/attendance
  */
 
 import {
@@ -356,77 +355,6 @@ export interface StaffPermissionsDto {
   updatedAt: string
 }
 
-/* --- S-11: Staff Daily Check-in & Attendance --- */
-interface RawStaffAttendanceLogDto {
-  attendanceId: string
-  workDate: string
-  checkInAt: string
-  checkOutAt?: string | null
-  workedMinutes?: number | null
-  streakDay: number
-  workPointsEarned: number
-  tasksCompletedSnapshot: number
-  shiftNote?: string | null
-}
-
-interface RawStaffAttendanceStatusDto {
-  attendanceId?: string | null
-  workDate: string
-  checkedInToday: boolean
-  checkedOutToday: boolean
-  checkInAt?: string | null
-  checkOutAt?: string | null
-  workedMinutesToday?: number | null
-  currentStreakDay: number
-  pointsEarnedToday: number
-  monthlyWorkPoints: number
-  monthlyTasksCompleted: number
-  todayShiftNote?: string | null
-  recentLogs?: RawStaffAttendanceLogDto[]
-}
-
-export interface StaffAttendanceItemDto {
-  id: string
-  workDate: string
-  checkInAt: string
-  checkOutAt?: string | null
-  workedMinutes?: number | null
-  streakDay: number
-  workPointsEarned: number
-  tasksCompletedSnapshot: number
-  shiftNote?: string | null
-}
-
-export interface StaffAttendanceSummaryDto {
-  staffId: string
-  employeeCode: string
-  fullName: string
-  checkedInToday: boolean
-  checkedOutToday: boolean
-  currentStreak: number
-  totalWorkPointsMonth: number
-  totalShiftsMonth: number
-  totalTasksHandled: number
-  todayRecord?: StaffAttendanceItemDto | null
-  recentRecords: StaffAttendanceItemDto[]
-}
-
-export interface AdminStaffAttendanceRowDto {
-  attendanceId: string
-  staffId: string
-  staffCode: string
-  staffName: string
-  department?: string | null
-  workDate: string
-  checkInAt: string
-  checkOutAt?: string | null
-  workedMinutes?: number | null
-  streakDay: number
-  workPointsEarned: number
-  tasksCompletedSnapshot: number
-  shiftNote?: string | null
-}
-
 /* ============================================================================
  * 4. HÀM ÁNH XẠ & GỌI API TỚI BACKEND
  * ============================================================================ */
@@ -480,33 +408,6 @@ function mapRawStaffDto(r: RawStaffAccountDto): StaffMemberDto {
     permissions: r.permissions ?? [],
     hireDate: r.createdAt,
     lastLoginAt: null,
-  }
-}
-
-function mapRawAttendanceStatus(r: RawStaffAttendanceStatusDto): StaffAttendanceSummaryDto {
-  const mappedLogs: StaffAttendanceItemDto[] = (r.recentLogs ?? []).map((x) => ({
-    id: x.attendanceId,
-    workDate: x.workDate,
-    checkInAt: x.checkInAt,
-    checkOutAt: x.checkOutAt,
-    workedMinutes: x.workedMinutes,
-    streakDay: x.streakDay,
-    workPointsEarned: x.workPointsEarned,
-    tasksCompletedSnapshot: x.tasksCompletedSnapshot,
-    shiftNote: x.shiftNote,
-  }))
-  return {
-    staffId: "",
-    employeeCode: "",
-    fullName: "",
-    checkedInToday: r.checkedInToday,
-    checkedOutToday: r.checkedOutToday,
-    currentStreak: r.currentStreakDay,
-    totalWorkPointsMonth: r.monthlyWorkPoints,
-    totalShiftsMonth: mappedLogs.length,
-    totalTasksHandled: r.monthlyTasksCompleted,
-    todayRecord: mappedLogs[0] ?? null,
-    recentRecords: mappedLogs,
   }
 }
 
@@ -886,78 +787,4 @@ export async function updateStaffPermissions(
       updatedAt: new Date().toISOString(),
     },
   }
-}
-
-/* --- S-11 --- */
-export async function getMyAttendance(
-  month?: number,
-  year?: number,
-): Promise<ApiResponse<StaffAttendanceSummaryDto>> {
-  const qs = buildQueryString({ month, year })
-  const res = await apiRequest<RawStaffAttendanceStatusDto>(`/api/v1/staff/attendance/me${qs}`)
-  return {
-    ...res,
-    data: mapRawAttendanceStatus(res.data),
-  }
-}
-
-export async function checkInStaff(
-  shiftNote?: string,
-): Promise<ApiResponse<StaffAttendanceSummaryDto>> {
-  const res = await apiRequest<RawStaffAttendanceStatusDto>("/api/v1/staff/attendance/check-in", {
-    method: "POST",
-    body: JSON.stringify({ shiftNote: shiftNote?.trim() || null }),
-  })
-  return {
-    ...res,
-    data: mapRawAttendanceStatus(res.data),
-  }
-}
-
-export async function checkOutStaff(
-  shiftNote?: string,
-): Promise<ApiResponse<StaffAttendanceSummaryDto>> {
-  const res = await apiRequest<RawStaffAttendanceStatusDto>(
-    "/api/v1/staff/attendance/check-out",
-    {
-      method: "POST",
-      body: JSON.stringify({ shiftNote: shiftNote?.trim() || null }),
-    },
-  )
-  return {
-    ...res,
-    data: mapRawAttendanceStatus(res.data),
-  }
-}
-
-export async function getAdminStaffAttendance(query: {
-  fromDate?: string
-  toDate?: string
-  staffId?: string
-  pageNumber?: number
-  pageSize?: number
-} = {}): Promise<ApiResponse<PagedGovernanceResult<AdminStaffAttendanceRowDto>>> {
-  const qs = buildQueryString({
-    fromDate: query.fromDate,
-    toDate: query.toDate,
-    staffId: query.staffId,
-    pageNumber: query.pageNumber ?? 1,
-    pageSize: query.pageSize ?? 20,
-  })
-  const res = await apiRequest<PagedGovernanceResult<AdminStaffAttendanceRowDto>>(
-    `/api/v1/admin/staff/attendance${qs}`,
-  )
-  if (res.data) {
-    const raw = res.data as PagedGovernanceResult<AdminStaffAttendanceRowDto> & { totalRecords?: number }
-    const total = raw.totalCount ?? raw.totalRecords ?? raw.items?.length ?? 0
-    return {
-      ...res,
-      data: {
-        ...raw,
-        totalCount: total,
-        totalRecords: total,
-      },
-    }
-  }
-  return res
 }
