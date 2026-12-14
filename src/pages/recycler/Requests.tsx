@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import LocationPinPickerMap from "@/components/LocationPinPickerMap"
 import PaginationBar, { FIXED_PAGE_SIZE, paginateItems } from "@/components/PaginationBar"
@@ -116,6 +116,7 @@ export default function Requests() {
   const activePageSize = FIXED_PAGE_SIZE
   const [myComplaints, setMyComplaints] = useState<ComplaintSummaryDto[]>([])
   const [cmpPage, setCmpPage] = useState(1)
+  const complaintFormRef = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
     let active = true
@@ -270,13 +271,24 @@ export default function Requests() {
   }
 
   const openComplaintForm = (order: IncomingView) => {
+    setActionErr("")
+    if (!order.fromBackend) {
+      setActionErr("Đơn dữ liệu mẫu (offline) chưa đồng bộ máy chủ nên không thể gửi khiếu nại.")
+      return
+    }
     const stage = complaintStageForHandover(order)
-    if (!stage) return
+    if (!stage) {
+      setActionErr("Trạng thái hiện tại của đơn chưa hỗ trợ gửi khiếu nại.")
+      return
+    }
     setComplaintOrder(order)
     setCmpCategory(stage === "BeforeReceipt" ? BEFORE_RECEIPT_CATEGORIES[0] : ALL_COMPLAINT_CATEGORIES[0])
     setCmpDesc("")
     setCmpFiles([])
     setCmpErr("")
+    requestAnimationFrame(() => {
+      complaintFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+    })
   }
 
   const submitRecyclerComplaint = async (e: React.FormEvent) => {
@@ -571,7 +583,7 @@ export default function Requests() {
                           <span className="text-sm text-muted">· Đang có khiếu nại</span>
                         ) : (
                           <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline">
-                            Khiếu nại trước xác nhận
+                            Khiếu nại
                           </button>
                         )}
                       </>
@@ -604,7 +616,7 @@ export default function Requests() {
                           <span className="inline-flex min-h-9 items-center text-sm text-muted">Đang có khiếu nại</span>
                         ) : (
                           <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline">
-                            Khiếu nại NoShow
+                            Khiếu nại
                           </button>
                         )}
                       </>
@@ -631,7 +643,7 @@ export default function Requests() {
                             onClick={() => openComplaintForm(h)}
                             className="inline-flex min-h-9 items-center text-sm font-semibold text-warn hover:underline"
                           >
-                            Khiếu nại giao dịch
+                            Khiếu nại
                           </button>
                         )}
                       </>
@@ -720,7 +732,7 @@ export default function Requests() {
                           <Status tone="wait">Đang có khiếu nại</Status>
                         ) : (
                           <button type="button" onClick={() => openComplaintForm(h)} className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline">
-                            Khiếu nại NoShow
+                            Khiếu nại
                           </button>
                         )}
                       </div>
@@ -747,7 +759,7 @@ export default function Requests() {
                             onClick={() => openComplaintForm(h)}
                             className="inline-flex min-h-10 items-center text-sm font-semibold text-warn hover:underline"
                           >
-                            Khiếu nại giao dịch
+                            Khiếu nại
                           </button>
                         )}
                       </div>
@@ -840,6 +852,7 @@ export default function Requests() {
 
       {complaintOrder && (
         <form
+          ref={complaintFormRef}
           noValidate
           onSubmit={(e) => void submitRecyclerComplaint(e)}
           className="card flex flex-col gap-4 border-warn/40 p-5"
