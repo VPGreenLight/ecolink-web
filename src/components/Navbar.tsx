@@ -165,7 +165,7 @@ function AccountMenu() {
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex h-10 items-center gap-1.5 rounded-full border border-line bg-white py-1 pr-2 pl-1 shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-colors hover:border-sage-line hover:bg-surface-2"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-white py-1 pr-2 pl-1 shadow-[0_1px_2px_rgba(15,31,21,0.04)] transition-colors hover:border-sage-line hover:bg-surface-2"
         >
           <UserAvatar name={user} avatarUrl={session?.avatarUrl} size="sm" />
           <Chevron open={open} />
@@ -324,7 +324,7 @@ function AccountMenu() {
                         setOpen(false)
                         openAuthPopup("register")
                       }}
-                      className="grid h-10 place-items-center rounded-xl border border-brand/30 bg-brand/10 text-sm font-semibold text-brand transition-[background-color,transform] duration-200 ease-out hover:bg-brand/18 hover:border-brand/50 active:scale-[0.97]"
+                      className="grid min-h-11 place-items-center rounded-xl border border-brand/30 bg-brand/10 text-sm font-semibold text-brand transition-[background-color,transform] duration-200 ease-out hover:bg-brand/18 hover:border-brand/50 active:scale-[0.97]"
                     >
                       Tạo tài khoản
                     </a>
@@ -335,7 +335,7 @@ function AccountMenu() {
                         setOpen(false)
                         openAuthPopup("login")
                       }}
-                      className="grid h-10 place-items-center rounded-xl bg-brand text-sm font-semibold text-white transition-[background-color,transform] duration-200 ease-out hover:bg-brand-deep active:scale-[0.97]"
+                      className="grid min-h-11 place-items-center rounded-xl bg-brand text-sm font-semibold text-white transition-[background-color,transform] duration-200 ease-out hover:bg-brand-deep active:scale-[0.97]"
                     >
                       Đăng nhập
                     </a>

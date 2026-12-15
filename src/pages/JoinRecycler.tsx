@@ -183,6 +183,10 @@ export default function JoinRecycler() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!session) {
+      setErr("Vui lòng đăng nhập tài khoản Người dân (User) trước khi nộp hồ sơ nâng cấp Đối tác thu mua (U-17).")
+      return
+    }
     if (isAlreadyLockedStatus) {
       setErr(
         existingApp?.verificationStatus === "Verified"
@@ -336,6 +340,17 @@ export default function JoinRecycler() {
         title="Đăng ký cơ sở thu mua"
         body="Hỗ trợ cả Cơ sở / Vựa thu mua cố định (kèm Giấy phép & 5 ảnh kho bãi) và Cá nhân thu mua nhỏ lẻ lưu động (miễn giấy phép theo Điều 3 Nghị định 39/2007/NĐ-CP, xác thực bằng CCCD 2 mặt)."
       />
+
+      {!session && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/35 bg-warn/8 px-4 py-3 text-sm leading-6 text-ink">
+          <span>
+            Để đăng ký làm Đối tác thu mua (<strong>U-17</strong>), vui lòng đăng ký hoặc đăng nhập tài khoản Người dân trước.
+          </span>
+          <Link to="/login?popup=1" className="btn-primary btn-sm shrink-0">
+            Đăng nhập / Tạo tài khoản
+          </Link>
+        </div>
+      )}
 
       {session && hasLiveBackendAuth() && (
         <div className="rounded-xl border border-brand/25 bg-brand/6 px-4 py-3 text-sm leading-6 text-brand-deep">

@@ -50,6 +50,7 @@ export default function AuthForm({
   const [regEmail, setRegEmail] = useState("")
   const [regPhone, setRegPhone] = useState("")
   const [regPassword, setRegPassword] = useState("")
+  const [agreedTerms, setAgreedTerms] = useState(false)
 
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -155,6 +156,10 @@ export default function AuthForm({
     }
     if (regPassword.length > 100) {
       setErr("Mật khẩu không được vượt quá 100 ký tự.")
+      return
+    }
+    if (!agreedTerms) {
+      setErr("Vui lòng đồng ý với Điều khoản sử dụng & Chính sách bảo vệ dữ liệu cá nhân (Nghị định 13/2023/NĐ-CP).")
       return
     }
 
@@ -351,6 +356,24 @@ export default function AuthForm({
                   </button>
                 </span>
               </Field>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line/80 bg-surface-2/60 px-3 py-2.5 text-xs leading-5 text-body">
+                <input
+                  type="checkbox"
+                  name="agreedTerms"
+                  checked={agreedTerms}
+                  onChange={(e) => setAgreedTerms(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-line accent-brand"
+                  required
+                />
+                <span>
+                  Tôi đã đọc và đồng ý với{" "}
+                  <Link to="/terms" className="font-semibold text-brand underline underline-offset-2 hover:text-brand-deep">
+                    Điều khoản sử dụng &amp; Chính sách bảo vệ dữ liệu cá nhân (Nghị định 13/2023/NĐ-CP)
+                  </Link>{" "}
+                  của EcoLink.
+                </span>
+              </label>
             </>
           ) : (
             <>
