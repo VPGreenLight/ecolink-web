@@ -417,10 +417,14 @@ export async function classifyWasteImage(
   file: File,
   model: string = "yolo26_detect",
   signal?: AbortSignal,
+  options?: { adUnlocked?: boolean },
 ): Promise<ApiResponse<WasteScanResponseDto>> {
   const form = new FormData()
   form.append("file", file, file.name || "scan.jpg")
   form.append("model", model)
+  if (options?.adUnlocked) {
+    form.append("adUnlocked", "true")
+  }
 
   return apiRequest<WasteScanResponseDto>("/api/v1/waste-scan/classify", {
     method: "POST",

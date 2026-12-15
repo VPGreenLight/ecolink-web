@@ -732,7 +732,7 @@ export default function Scanner() {
     setPhase("idle")
   }
 
-  const executeScan = async (explicitFile?: File) => {
+  const executeScan = async (explicitFile?: File, adUnlocked = false) => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
@@ -753,7 +753,9 @@ export default function Scanner() {
         explicitFile ??
         file ??
         (await loadSampleImageAsFile(r.image, "sample-pet-bottle.png"))
-      const res = await classifyWasteImage(targetFile, "yolo26_detect", controller.signal)
+      const res = await classifyWasteImage(targetFile, "yolo26_detect", controller.signal, {
+        adUnlocked,
+      })
 
       // Giữ hiệu ứng tia quét tối thiểu 550ms để mắt người dùng kịp quan sát nhịp quét
       const elapsed = Date.now() - startedAt
@@ -852,7 +854,7 @@ export default function Scanner() {
     const target = pendingScanTarget
     setAdGateCampaign(null)
     setPendingScanTarget(null)
-    void executeScan(target?.explicitFile)
+    void executeScan(target?.explicitFile, true)
   }
 
   const previewOfflineDemo = () => {
