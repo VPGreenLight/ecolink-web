@@ -604,7 +604,8 @@ export function formatRecyclerApplicationCode(
     parsedDate && !Number.isNaN(parsedDate.getTime())
       ? parsedDate.getFullYear()
       : new Date().getFullYear()
-  return `HS-${year}-${userId.slice(0, 6).toUpperCase()}`
+  const cleanId = userId.replace(/-/g, "")
+  return `HS-${year}-${cleanId.slice(-6).toUpperCase()}`
 }
 
 export async function fetchMyRecyclerApplication(): Promise<RecyclerApplicationDetailDto | null> {

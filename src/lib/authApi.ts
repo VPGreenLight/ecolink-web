@@ -96,7 +96,7 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
     email: "user@ecolink.vn",
     password: "user123",
     role: "user",
-    displayName: "Nguyễn Văn Dân",
+    displayName: "Nguyễn Hoàng Nam",
   },
   {
     label: "Người dân VIP",
@@ -104,7 +104,7 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
     email: "user_vip@ecolink.vn",
     password: "user123",
     role: "user",
-    displayName: "Trần Minh Anh (VIP)",
+    displayName: "Trần Minh Anh",
   },
   {
     label: "Vựa EcoGreen",
@@ -112,7 +112,7 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
     email: "recycler@ecolink.vn",
     password: "recycler123",
     role: "recycler",
-    displayName: "Trần Thu Gom (Vựa phế liệu EcoGreen Hòa Lạc)",
+    displayName: "Trần Văn Cường - EcoGreen Hòa Lạc",
   },
   {
     label: "Vựa đủ chuẩn PRO (52★)",
@@ -120,7 +120,7 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
     email: "recycler_pro@ecolink.vn",
     password: "recycler123",
     role: "recycler",
-    displayName: "Lê Minh Hoàng (Tái chế Xanh Hòa Lạc Pro)",
+    displayName: "Lê Minh Hoàng - Tái chế Xanh Hòa Lạc Pro",
   },
   {
     label: "Nhân viên (7 quyền)",
@@ -144,24 +144,24 @@ export const SEEDED_DEMO_ACCOUNTS: readonly SeededDemoAccount[] = [
     email: "admin@ecolink.vn",
     password: "admin123",
     role: "admin",
-    displayName: "Quản trị viên EcoLink",
+    displayName: "Nguyễn Quang Minh",
   },
 ] as const
 
 /** Tương thích tên tài khoản ngắn cũ ("user" / "recycler") chỉ khi chạy ngoại tuyến không có Backend */
 const OFFLINE_LEGACY_ALIASES: Record<string, { role: Role; name: string; email: string }> = {
-  user: { role: "user", name: "Nguyễn Văn Dân", email: "user@ecolink.vn" },
-  user_vip: { role: "user", name: "Trần Minh Anh (VIP)", email: "user_vip@ecolink.vn" },
-  recycler: { role: "recycler", name: "Trần Thu Gom (Vựa phế liệu EcoGreen Hòa Lạc)", email: "recycler@ecolink.vn" },
-  recycler_pro: { role: "recycler", name: "Lê Minh Hoàng (Tái chế Xanh Hòa Lạc Pro)", email: "recycler_pro@ecolink.vn" },
+  user: { role: "user", name: "Nguyễn Hoàng Nam", email: "user@ecolink.vn" },
+  user_vip: { role: "user", name: "Trần Minh Anh", email: "user_vip@ecolink.vn" },
+  recycler: { role: "recycler", name: "Trần Văn Cường - EcoGreen Hòa Lạc", email: "recycler@ecolink.vn" },
+  recycler_pro: { role: "recycler", name: "Lê Minh Hoàng - Tái chế Xanh Hòa Lạc Pro", email: "recycler_pro@ecolink.vn" },
   collector: {
     role: "recycler",
-    name: "Trần Thu Gom (Vựa phế liệu EcoGreen Hòa Lạc)",
+    name: "Trần Văn Cường - EcoGreen Hòa Lạc",
     email: "recycler@ecolink.vn",
   },
   staff: { role: "staff", name: "Lê Thu Hà", email: "staff@ecolink.vn" },
   staff_support: { role: "staff", name: "Phạm Quốc Bảo", email: "staff_support@ecolink.vn" },
-  admin: { role: "admin", name: "Quản trị viên EcoLink", email: "admin@ecolink.vn" },
+  admin: { role: "admin", name: "Nguyễn Quang Minh", email: "admin@ecolink.vn" },
 }
 
 /* ------------------------------------------------------------------ Internal Helpers */
