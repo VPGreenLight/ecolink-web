@@ -1856,6 +1856,12 @@ function PartnerDetail({
               </Link>
             </div>
           </div>
+        ) : session?.role === "recycler" ? (
+          <div className="mt-3 rounded-xl border border-line bg-slate-50 p-3">
+            <p className="text-[13px] leading-5 text-body">
+              Tài khoản cơ sở thu mua chỉ dùng bản đồ để tham khảo bảng giá &amp; đánh giá thị trường — không hỗ trợ đặt lịch bàn giao hay nhắn thương lượng với cơ sở khác.
+            </p>
+          </div>
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
             <Link
